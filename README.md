@@ -162,7 +162,7 @@ All the fixes proposed here will be implemented in version 2 of this agent.
 | `write_doc` appends to the end of the file, so a category split across batches cannot be merged afterwards | Solved by the JSON change above |
 | `.invoke()` returns only when the graph finishes, so a long run gives no sign of progress or where it is stuck | Use `.stream()` |
 | `written_this_run` is session-scoped, so a second run in the same session appends to the first | Currently cleared manually before each run. Scoping it to the graph would remove the need |
-| A dropped entry produces no signal, as run 2 showed | Parse the source with ast to get every public function and class, apply the same skip rules, and compare that list against the headings in the generated document |
+| A dropped entry produces no signal, as run 2 showed | Parse the source with `ast` to get every public function and class, apply the same skip rules, and compare that list against the headings in the generated document |
 
 ---
 
