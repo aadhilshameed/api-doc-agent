@@ -4,7 +4,7 @@ An agent that reads a Python codebase and then writes API documentation for it.
 
 ---
 
-## 1. What it does
+## 1. Overview
 
 The agent uses three tools:
 
