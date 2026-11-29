@@ -1,8 +1,3 @@
-# -*- coding: utf-8 -*-
-"""
-This notebook is written for Google Colab. It installs its dependencies with !pip and reads the Gemini API key from Colab Secrets under the name Gemini_key. To run it elsewhere, install the packages with pip and set GOOGLE_API_KEY in your environment.
-"""
-
 from google import genai
 from google.colab import userdata
 
