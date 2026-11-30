@@ -16,6 +16,10 @@ from typing import Annotated
 from api_doc_agent.schema import WorkerOutput
 from api_doc_agent.prompt import WORKER_PROMPT
 
+#merge node imports
+from api_doc_agent.schema import MergeOutput
+from api_doc_agent.prompt import MERGE_PROMPT
+
 #graph
 from langgraph.graph import StateGraph, START, END
 from langgraph.types import Send
@@ -88,6 +92,7 @@ class RunState(TypedDict):
     dropped: list           # what Terra dropped, with reasons
     batches: list[list[str]]
     results: Annotated[list[WorkerOutput], operator.add]
+    sections: dict[str, str]   # worker's category -> 
 
 
 orchestrator_model = ChatOpenAI(
@@ -181,9 +186,45 @@ def worker_node(worker_input: WorkerInput):
     return {"results": [worker_output]}
 
 
-#send each batch to each workernode
+#send each batch to each workernode- conditional edge
 def send_batches_to_workers(state: RunState):
     return [Send("worker_node", {"files": batch}) for batch in state["batches"]]
+
+#merge node
+
+merge_model = ChatOpenAI(
+    model="gpt-6-luna",
+    use_responses_api=True,
+    reasoning={"effort": "medium"},
+    max_retries=3,
+)
+
+def merge_node(state: RunState):
+    # every category, with the items filed under it
+    categories = {}
+    for worker_output in state["results"]:
+        for item in worker_output.documented_items:
+            categories.setdefault(item.category, []).append(f"- {item.name}: {item.summary}")
+
+    category_text = "\n\n".join(
+        f"Category: {name}\n" + "\n".join(lines) for name, lines in categories.items()
+    )
+
+    merger = merge_model.with_structured_output(MergeOutput, strict=True)
+    merge_output = merger.invoke([SystemMessage(content=MERGE_PROMPT),
+                                  HumanMessage(content=category_text)])
+
+    sections = {mapping.original: mapping.final for mapping in merge_output.mappings}
+
+    # code checks that every category came back exactly once
+    for name in set(categories) - set(sections):
+        print(f"Merge left out a category, keeping its own name: {name}")
+        sections[name] = name
+    for name in set(sections) - set(categories):
+        print(f"Merge named a category that was never given: {name}")
+        del sections[name]
+
+    return {"sections": sections}
 
 
 #buiding the blueprint for the graph
@@ -194,13 +235,16 @@ graph_builder.add_node("scan_node", scan_node)
 graph_builder.add_node("plan_node", plan_node)
 graph_builder.add_node("batch_node", batch_node)
 graph_builder.add_node("worker_node", worker_node)
+graph_builder.add_node("merge_node", merge_node)
+
 
 #connecting with edges
 graph_builder.add_edge(START, "scan_node")
 graph_builder.add_edge("scan_node", "plan_node")
 graph_builder.add_edge("plan_node", "batch_node")
 graph_builder.add_conditional_edges("batch_node", send_batches_to_workers, ["worker_node"])
-graph_builder.add_edge("worker_node", END)
+graph_builder.add_edge("worker_node", "merge_node")
+graph_builder.add_edge("merge_node", END)
 
 
 #graph is created. if there is any error in the graph, it will throw an error
@@ -218,7 +262,9 @@ print(len(final_state["results"]), "worker outputs")
 for worker_output in final_state["results"]:
     for item in worker_output.documented_items:
         print(item.category, "|", item.file.split("\\")[-1], "|", item.name, f"({item.kind})")
-
+print("\nSections:")
+for original, final in final_state["sections"].items():
+    print(f"{original}  ->  {final}")
 
 r"""
 state = {"root": r"C:\Users\shadh\Desktop\projects\api-doc-agent"}

@@ -145,5 +145,7 @@ Map every category to the section a reader would look for it under:
 - Keep a category on its own when its items do a different kind of job
   from everything else, even if it holds only one entry.
 - Do not put unrelated items together just to have fewer sections.
+- Put classes that only describe the shape of data, such as schemas and
+  models, together in one section, separate from the code that uses them.
 """
 
