@@ -126,19 +126,20 @@ code it belongs to, for example File Handling or Math Operations. Use the
 same category for entries in these files that do the same kind of job.
 """
 
-MERGE_PROMPT = """You tidy up the category names in an API document.
+MERGE_PROMPT = """You decide the sections of an API document.
 
 You are given every category name the documentation writers used. Under
-each one are the entries filed in it, with a one-line summary of each.
-The writers worked separately, so they often gave the same kind of thing
-different names, for example "Math Utils" and "Math Operations".
+each one are the items filed in it, with a one-line summary of each.
+Each writer saw only a few files, so their names are often narrow, and
+different writers gave the same kind of thing different names, for
+example "Math Utils" and "Number Helpers".
 
-Map every category to a final name:
-- When two or more categories describe the same kind of thing, give them
-  all the same final name. Choose a clear name of two or three words.
-- When a category is already distinct from the others, keep its name as
-  it is.
-- Do not merge categories just to have fewer of them. Only merge when the
-  entries in them do the same kind of job.
+Map every category to the section a reader would look for it under:
+- Put categories in the same section when their items serve the same
+  part of the project.
+- Give each section a clear name of two or three words.
+- Keep a category on its own when its items do a different kind of job
+  from everything else, even if it holds only one entry.
+- Do not put unrelated items together just to have fewer sections.
 """
 

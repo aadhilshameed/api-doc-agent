@@ -10,6 +10,16 @@ from langchain_core.messages import SystemMessage, HumanMessage
 from api_doc_agent.prompt import PLAN_PROMPT
 from api_doc_agent.schema import PlanOutput
 
+#worker node imports
+import operator # operator.add - to put the outputs of all the workers together
+from typing import Annotated
+from api_doc_agent.schema import WorkerOutput
+from api_doc_agent.prompt import WORKER_PROMPT
+
+#graph
+from langgraph.graph import StateGraph, START, END
+from langgraph.types import Send
+
 SKIP_FOLDERS = {"node_modules", "build", "dist", "docs", "examples", "example",
                 "demo", "samples", "benchmarks", "tests", "test"}
 TOOLING_FILES = {"setup.py", "conf.py", "noxfile.py", "conftest.py"}
@@ -76,6 +86,8 @@ class RunState(TypedDict):
     files: list[dict]       # what scan found: path and public names
     kept_files: list[dict]  # what survives Terra's decision
     dropped: list           # what Terra dropped, with reasons
+    batches: list[list[str]]
+    results: Annotated[list[WorkerOutput], operator.add]
 
 
 orchestrator_model = ChatOpenAI(
@@ -138,12 +150,80 @@ def batch_node(state: RunState):
     return {"batches": batches}
 
 
+worker_model = ChatOpenAI(
+    model="gpt-6-luna",
+    use_responses_api=True,
+    reasoning={"effort": "high"},
+    max_retries=3,
+)
+
+class WorkerInput(TypedDict):
+    files: list[str]          # the paths in this one batch
+
+def worker_node(worker_input: WorkerInput):
+
+    parts = []
+    for path in worker_input["files"]:
+        with open(path, encoding="utf-8") as f:
+            parts.append(f"=== FILE: {path} ===\n{f.read()}")
+    files_text = "\n\n".join(parts)
+
+    documenter = worker_model.with_structured_output(WorkerOutput, strict=True)
+    worker_output = documenter.invoke([SystemMessage(content=WORKER_PROMPT),
+                                       HumanMessage(content=files_text)])
+
+
+    batch = set(worker_input["files"])
+    for item in worker_output.documented_items: #an entry is a function or a class - check the pydantic schema
+        if item.file not in batch:
+            print(f"Worker named a file outside its batch: {item.file}")
+
+    return {"results": [worker_output]}
+
+
+#send each batch to each workernode
+def send_batches_to_workers(state: RunState):
+    return [Send("worker_node", {"files": batch}) for batch in state["batches"]]
+
+
+#buiding the blueprint for the graph
+graph_builder = StateGraph(RunState)
+
+#adding the nodes
+graph_builder.add_node("scan_node", scan_node)
+graph_builder.add_node("plan_node", plan_node)
+graph_builder.add_node("batch_node", batch_node)
+graph_builder.add_node("worker_node", worker_node)
+
+#connecting with edges
+graph_builder.add_edge(START, "scan_node")
+graph_builder.add_edge("scan_node", "plan_node")
+graph_builder.add_edge("plan_node", "batch_node")
+graph_builder.add_conditional_edges("batch_node", send_batches_to_workers, ["worker_node"])
+graph_builder.add_edge("worker_node", END)
+
+
+#graph is created. if there is any error in the graph, it will throw an error
+graph = graph_builder.compile()
+
+final_state = graph.invoke({"root": r"C:\Users\shadh\Desktop\projects\api-doc-agent"})
+print(len(final_state["results"]), "worker outputs")
+for worker_output in final_state["results"]:
+    for item in worker_output.documented_items:
+        print(item.category, "|", item.file.split("\\")[-1], "|", item.name, f"({item.kind})")
+
+
+
+r"""
 state = {"root": r"C:\Users\shadh\Desktop\projects\api-doc-agent"}
 
 state.update(scan_node(state))
-
 state.update(plan_node(state))
 print("Kept:", [file["path"] for file in state["kept_files"]])
 
 state.update(batch_node(state))
 print("Batches:", state["batches"])
+
+result = worker_node({"files": state["batches"][0]})
+for item in result["results"][0].documented_items:
+    print(item.category, "|", item.file.split("\\")[-1], "|", item.name, f"({item.kind})")"""

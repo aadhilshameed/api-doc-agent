@@ -37,7 +37,7 @@ class DocEntry(BaseModel):
     methods: list[MethodDoc] = Field(description="public methods of a class; empty for a function")
 
 class WorkerOutput(BaseModel):
-    entries: list[DocEntry]
+    documented_items: list[DocEntry]
 
 
 #merge - Luna -> giving a common category name. PROBLEM: (eg: math utils, math operations)
