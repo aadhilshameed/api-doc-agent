@@ -74,12 +74,7 @@ def scan_repo(root):
             if names:               # no public names means nothing to document
                 files.append({"path": path, "public_names": names})
     return files
-
-
-#for f in scan_repo(r"C:\Users\shadh\Desktop\projects\vocab-mcp"):
-#    print(f)
-
-
+    
 
 #state, scan node and plan node
 load_dotenv()
@@ -92,7 +87,8 @@ class RunState(TypedDict):
     dropped: list           # what Terra dropped, with reasons
     batches: list[list[str]]
     results: Annotated[list[WorkerOutput], operator.add]
-    sections: dict[str, str]   # worker's category -> 
+    sections: dict[str, str]   # worker's category -> final section name, written by merge, read by render
+    document_path: str      # where the finished document was written
 
 
 orchestrator_model = ChatOpenAI(
@@ -227,6 +223,59 @@ def merge_node(state: RunState):
     return {"sections": sections}
 
 
+#render functions and render node
+
+def render_item(item):
+    module = os.path.splitext(os.path.basename(item.file))[0]
+    lines = [f"### {module}.{item.name} ({item.kind})", "", item.summary, ""]
+
+    if item.parameters:
+        label = "Constructor parameters" if item.kind == "class" else "Parameters"
+        lines.append(f"**{label}:**")
+        for p in item.parameters:
+            type_text = f" ({p.type})" if p.type else ""
+            lines.append(f"- `{p.name}`{type_text}: {p.description}")
+        lines.append("")
+    if item.returns:
+        lines += [f"**Returns:** {item.returns}", ""]
+    if item.raises:
+        lines.append("**Raises:**")
+        lines += [f"- {r}" for r in item.raises]
+        lines.append("")
+
+    for m in item.methods:
+        lines += [f"#### {m.name}", "", m.summary, ""]
+        for p in m.parameters:
+            type_text = f" ({p.type})" if p.type else ""
+            lines.append(f"- `{p.name}`{type_text}: {p.description}")
+        if m.returns:
+            lines += ["", f"**Returns:** {m.returns}"]
+        if m.raises:
+            lines += ["", "**Raises:**"] + [f"- {r}" for r in m.raises]
+        lines.append("")
+
+    lines += ["---", ""]
+    return "\n".join(lines)
+
+def render_node(state: RunState):
+    by_section = {}
+    for worker_output in state["results"]:
+        for item in worker_output.documented_items:
+            section = state["sections"][item.category]
+            by_section.setdefault(section, []).append(item)
+
+    parts = ["# API Documentation", ""]
+    for section in sorted(by_section):
+        parts += [f"## {section}", ""]
+        for item in sorted(by_section[section], key=operator.attrgetter("file", "name")):
+            parts.append(render_item(item))
+
+    path = os.path.join(state["root"], "api_documentation.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(parts))
+    return {"document_path": path}
+
+
 #buiding the blueprint for the graph
 graph_builder = StateGraph(RunState)
 
@@ -236,6 +285,7 @@ graph_builder.add_node("plan_node", plan_node)
 graph_builder.add_node("batch_node", batch_node)
 graph_builder.add_node("worker_node", worker_node)
 graph_builder.add_node("merge_node", merge_node)
+graph_builder.add_node("render_node", render_node)
 
 
 #connecting with edges
@@ -244,7 +294,8 @@ graph_builder.add_edge("scan_node", "plan_node")
 graph_builder.add_edge("plan_node", "batch_node")
 graph_builder.add_conditional_edges("batch_node", send_batches_to_workers, ["worker_node"])
 graph_builder.add_edge("worker_node", "merge_node")
-graph_builder.add_edge("merge_node", END)
+graph_builder.add_edge("merge_node", "render_node")
+graph_builder.add_edge("render_node", END)
 
 
 #graph is created. if there is any error in the graph, it will throw an error
@@ -258,13 +309,14 @@ for mode, chunk in graph.stream({"root": r"C:\Users\shadh\Desktop\projects\api-d
     else:
         final_state = chunk
 
-print(len(final_state["results"]), "worker outputs")
-for worker_output in final_state["results"]:
-    for item in worker_output.documented_items:
-        print(item.category, "|", item.file.split("\\")[-1], "|", item.name, f"({item.kind})")
+item_count = sum(len(w.documented_items) for w in final_state["results"])
+print(f"\n{len(final_state['results'])} workers, {item_count} items")
+
 print("\nSections:")
 for original, final in final_state["sections"].items():
     print(f"{original}  ->  {final}")
+
+print("\nWritten to", final_state["document_path"])
 
 r"""
 state = {"root": r"C:\Users\shadh\Desktop\projects\api-doc-agent"}
