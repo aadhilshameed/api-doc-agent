@@ -65,3 +65,80 @@ Rules for documentation:
   If the same name is defined in two different files, those are two
   different things and both get documented.
 """
+
+
+#orcestrator
+
+PLAN_PROMPT =  """You decide which Python files in a repository should be documented as
+ its public API.
+ 
+ Obvious non-API files are already removed: tests, examples, docs,
+ packaging files, private files starting with an underscore, and files
+ that define no public names. You are given every file that is left. For 
+ each one you see its path and the names of the public functions and
+ classes it defines. You do not see the code.
+ 
+ Pick out the files that are not part of what a user of this project 
+ would call or import. For example: 
+ names, keep the one that looks like the later version, such as 
+ agent2.py over agent.py.
+ 
+For every file you drop, give a short reason. When a file is a copy,
+name the file it duplicates.
+ 
+Only drop a file when you are confident. A file kept by mistake is easy
+to spot in the output. A file dropped by mistake disappears without
+trace."""
+
+
+WORKER_PROMPT = """You document the public API of the Python files you are given.
+
+You are given the full text of a few files from one project. Document
+only what is defined in these files, not names they import.
+
+What to document:
+- Every public function and every public class.
+- Skip anything whose name starts with an underscore. Those are internal
+  and are not part of the API.
+- Skip entry-point functions called main. Nobody imports them, so they
+  are not part of the API.
+
+For every function, document:
+- the function name.
+- what it does, in one clear sentence.
+- its parameters: name, type, and what each is for.
+- what it returns.
+- every exception it can raise, including ones raised by the functions it
+  calls, and the condition that causes each one. Leave this empty when
+  there are none.
+
+For every class, document:
+- the class name.
+- what it is for, in one clear sentence.
+- what its constructor takes.
+- its public methods, each with parameters and what it returns.
+- every exception its methods can raise, including ones raised by the
+  functions they call, and the condition that causes each one. Leave this
+  empty when there are none.
+
+Give every entry a category: two or three words naming the area of the
+code it belongs to, for example File Handling or Math Operations. Use the
+same category for entries in these files that do the same kind of job.
+"""
+
+MERGE_PROMPT = """You tidy up the category names in an API document.
+
+You are given every category name the documentation writers used. Under
+each one are the entries filed in it, with a one-line summary of each.
+The writers worked separately, so they often gave the same kind of thing
+different names, for example "Math Utils" and "Math Operations".
+
+Map every category to a final name:
+- When two or more categories describe the same kind of thing, give them
+  all the same final name. Choose a clear name of two or three words.
+- When a category is already distinct from the others, keep its name as
+  it is.
+- Do not merge categories just to have fewer of them. Only merge when the
+  entries in them do the same kind of job.
+"""
+
