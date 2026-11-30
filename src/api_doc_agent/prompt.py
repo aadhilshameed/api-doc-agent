@@ -112,18 +112,19 @@ For every function, document:
 - what it does, in one clear sentence.
 - its parameters: name, type, and what each is for.
 - what it returns.
-- every exception it can raise, including ones raised by the functions it
-  calls, and the condition that causes each one. Leave this empty when
-  there are none.
+- the exceptions it raises itself with a raise statement in its code, and
+  the condition that causes each one. Do not list exceptions from the
+  functions it calls. Leave this empty when there are none.
 
 For every class, document:
 - the class name.
 - what it is for, in one clear sentence.
 - what its constructor takes.
 - its public methods, each with parameters and what it returns.
-- every exception its methods can raise, including ones raised by the
-  functions they call, and the condition that causes each one. Leave this
-  empty when there are none.
+- the exceptions its methods raise themselves with a raise statement in
+  their code, and the condition that causes each one. Do not list
+  exceptions from the functions they call. Leave this empty when there are
+  none.
 
 Give every entry a category: two or three words naming the area of the
 code it belongs to, for example File Handling or Math Operations. Use the

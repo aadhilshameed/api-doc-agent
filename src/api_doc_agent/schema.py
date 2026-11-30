@@ -22,7 +22,7 @@ class MethodDoc(BaseModel):
     summary: str = Field(description="what it does, in one sentence")
     parameters: list[ParameterDoc]
     returns: str = Field(description="what it returns")
-    raises: list[str] = Field(description="each exception and the condition that causes it")
+    raises: list[str] = Field(description="each exception it raises itself with a raise statement, and the condition that causes it")
 
 
 class DocEntry(BaseModel):
@@ -33,7 +33,7 @@ class DocEntry(BaseModel):
     summary: str = Field(description="what it does or is for, in one sentence")
     parameters: list[ParameterDoc] = Field(description="for a function its parameters, for a class its constructor's")
     returns: str = Field(description="what a function returns; empty for a class")
-    raises: list[str] = Field(description="each exception and the condition that causes it")
+    raises: list[str] = Field(description="each exception it raises itself with a raise statement, and the condition that causes it")
     methods: list[MethodDoc] = Field(description="public methods of a class; empty for a function")
 
 class WorkerOutput(BaseModel):

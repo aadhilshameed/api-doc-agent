@@ -1,0 +1,24 @@
+"""The shapes the graph passes around."""
+import operator
+from typing import Annotated
+
+from typing_extensions import TypedDict
+
+from api_doc_agent.schema import WorkerOutput
+
+
+class RunState(TypedDict):
+    root: str                     # the folder being documented
+    files: list[dict]             # what scan found: path and public names
+    kept_files: list[dict]        # what survives Terra's decision
+    dropped: list                 # what Terra dropped, with reasons
+    batches: list[list[str]]      # the kept paths, grouped into batches
+    results: Annotated[list[WorkerOutput], operator.add]   # one WorkerOutput per worker
+    check_report: dict            # what check found: missing, extra, private and duplicate names
+    sections: dict[str, str]      # worker's category -> final section name, written by merge, read by render
+    document_path: str            # where the finished document was written
+    usage: Annotated[list[dict], operator.add]             # one record per model call: tokens and seconds
+
+
+class WorkerInput(TypedDict):
+    files: list[str]              # the paths in this one batch

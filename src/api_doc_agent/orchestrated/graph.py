@@ -1,0 +1,86 @@
+"""Build the graph and run it.
+
+Run with:
+    uv run python -m api_doc_agent.orchestrated.graph
+    uv run python -m api_doc_agent.orchestrated.graph C:\\path\\to\\repo
+"""
+import sys
+import time
+
+from langgraph.graph import END, START, StateGraph
+
+from api_doc_agent.orchestrated.batch import batch_node
+from api_doc_agent.orchestrated.check import check_node, print_check_report
+from api_doc_agent.orchestrated.merge import merge_node
+from api_doc_agent.orchestrated.plan import plan_node
+from api_doc_agent.orchestrated.render import render_node
+from api_doc_agent.orchestrated.scan import scan_node
+from api_doc_agent.orchestrated.state import RunState
+from api_doc_agent.orchestrated.usage import print_usage_report
+from api_doc_agent.orchestrated.worker import send_batches_to_workers, worker_node
+
+DEFAULT_ROOT = r"C:\Users\shadh\Desktop\projects\api-doc-agent"
+
+
+def build_graph():
+    graph_builder = StateGraph(RunState)
+
+    graph_builder.add_node("scan_node", scan_node)
+    graph_builder.add_node("plan_node", plan_node)
+    graph_builder.add_node("batch_node", batch_node)
+    graph_builder.add_node("worker_node", worker_node)
+    graph_builder.add_node("check_node", check_node)
+    graph_builder.add_node("merge_node", merge_node)
+    graph_builder.add_node("render_node", render_node)
+
+    graph_builder.add_edge(START, "scan_node")
+    graph_builder.add_edge("scan_node", "plan_node")
+    graph_builder.add_edge("plan_node", "batch_node")
+    graph_builder.add_conditional_edges("batch_node", send_batches_to_workers, ["worker_node"])
+    graph_builder.add_edge("worker_node", "check_node")    # fan-in: check waits for every worker
+    graph_builder.add_edge("check_node", "merge_node")
+    graph_builder.add_edge("merge_node", "render_node")
+    graph_builder.add_edge("render_node", END)
+
+    return graph_builder.compile()
+
+
+def run(root):
+    graph = build_graph()
+
+    start = time.perf_counter()
+    final_state = None
+    for mode, chunk in graph.stream({"root": root}, stream_mode=["updates", "values"]):
+        if mode == "updates":
+            print("finished:", ", ".join(chunk.keys()))
+        else:
+            final_state = chunk
+    wall_seconds = time.perf_counter() - start
+
+    if not final_state.get("results"):
+        print("\nNothing to document.")
+        return final_state
+
+    item_count = sum(len(w.documented_items) for w in final_state["results"])
+    print(f"\n{len(final_state['results'])} workers, {item_count} items")
+
+    print_check_report(final_state["check_report"])
+
+    print("\nSections:")
+    for original, final in final_state["sections"].items():
+        print(f"{original}  ->  {final}")
+
+    print_usage_report(final_state.get("usage", []), wall_seconds)
+
+    print("\nWritten to", final_state["document_path"])
+    return final_state
+
+
+def main():
+    root = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_ROOT
+    run(root)
+
+
+# runs only when this file is started directly, not when it is imported
+if __name__ == "__main__":
+    main()
