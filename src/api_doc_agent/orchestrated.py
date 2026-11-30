@@ -137,10 +137,13 @@ def batch_node(state: RunState):
         batches.append(current)
     return {"batches": batches}
 
+
 state = {"root": r"C:\Users\shadh\Desktop\projects\api-doc-agent"}
+
 state.update(scan_node(state))
+
 state.update(plan_node(state))
 print("Kept:", [file["path"] for file in state["kept_files"]])
-state.update(batch_node(state))
-state["batches"]
 
+state.update(batch_node(state))
+print("Batches:", state["batches"])
