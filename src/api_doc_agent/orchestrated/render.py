@@ -1,6 +1,7 @@
 """render: write the markdown document. Code only, no model."""
 import operator
 import os
+import re
 
 from api_doc_agent.orchestrated.state import RunState
 
@@ -13,6 +14,7 @@ def render_item(item):
     if item.parameters:
         label = "Constructor parameters" if item.kind == "class" else "Parameters"
         lines.append(f"**{label}:**")
+        lines.append("")   # a list needs a blank line before it
         for p in item.parameters:
             type_text = f" ({p.type})" if p.type else ""
             lines.append(f"- `{p.name}`{type_text}: {p.description}")
@@ -21,6 +23,7 @@ def render_item(item):
         lines += [f"**Returns:** {item.returns}", ""]
     if item.raises:
         lines.append("**Raises:**")
+        lines.append("")
         lines += [f"- {r}" for r in item.raises]
         lines.append("")
 
@@ -32,11 +35,17 @@ def render_item(item):
         if m.returns:
             lines += ["", f"**Returns:** {m.returns}"]
         if m.raises:
-            lines += ["", "**Raises:**"] + [f"- {r}" for r in m.raises]
+            lines += ["", "**Raises:**", ""] + [f"- {r}" for r in m.raises]
         lines.append("")
 
     lines += ["---", ""]
     return "\n".join(lines)
+
+
+def section_anchor(section):
+    """The link target GitHub gives a heading: lowercase, punctuation removed, spaces become hyphens."""
+    text = re.sub(r"[^a-z0-9 _-]", "", section.lower())
+    return text.replace(" ", "-")
 
 
 def render_node(state: RunState):
@@ -47,6 +56,13 @@ def render_node(state: RunState):
             by_section.setdefault(section, []).append(item)
 
     parts = ["# API Documentation", ""]
+
+    # table of contents: one link per section, with how many items it holds
+    parts += ["## Contents", ""]
+    for section in sorted(by_section):
+        parts.append(f"- [{section}](#{section_anchor(section)}) ({len(by_section[section])})")
+    parts.append("")
+
     for section in sorted(by_section):
         parts += [f"## {section}", ""]
         # sorted, because workers finish in any order
