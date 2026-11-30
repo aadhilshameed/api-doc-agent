@@ -1,49 +1,33 @@
 import os
-from google.colab import userdata
 
-os.environ["GOOGLE_API_KEY"] = userdata.get('Gemini_key')
+from dotenv import load_dotenv
 
-from langchain_core.rate_limiters import InMemoryRateLimiter
+load_dotenv()
 
-# Paces requests so the agent cannot exceed the API's rate limit.
-# It is a token bucket: tokens refill at a fixed rate, each request spends one,
-# and a request blocks only when the bucket is empty.
-
-# Note: this cannot bind on the current agent. The agent is sequential, so it
-# waits for each response before the next call, and a network round trip is
-# far slower than the bucket refills. It would matter on the free tier, or
-# on any version that issues requests concurrently.
-
-# What it cannot do: the rate limiter counts requests only, so it offers no
-# protection against the tokens-per-minute or requests-per-day limits.
-
-rate_limiter = InMemoryRateLimiter(
-    requests_per_second=16.67,  # 1000 RPM / 60
-    check_every_n_seconds=0.1,  # how often a blocked request re-checks the bucket.
-    max_bucket_size=15,  # burst allowance
-)
-
-from langchain.chat_models import init_chat_model
-
+from langchain_openai import ChatOpenAI
 
 #initialise the model
-model = init_chat_model(
-    "google_genai:gemini-3.6-flash",
-    rate_limiter = rate_limiter
+model = ChatOpenAI(
+    model = "gpt-6.1-terra",
+    temperature = None,
+    max_tokens = 20000,
+    timeout = 600,
+    max_retries = 3, 
+    #openai retries only the errors that are worth retrying
+    use_responses_api=True,
+    reasoning={"effort": "medium"},
+    
 )
-
-#NOTE: the temperature = 0 is ignored by the Gemini 3.6 Flash and hence not included
 
 from langchain_core.tools import tool
 from typing import Annotated
 
-#function to read a .py/.txt/.csv ...
-#in .docx/.jpg/.pdf it doesnt work since the characters are in binary
 
 @tool
 def read_file(path: Annotated[str, "the location of the file to read"]) -> str:
-  """ Reads the text file in the path and returns it as a string
-  Only reads readable text files like .py, .txt, .md, .csv but not binary files
+  
+  """ Reads a text file in the path and returns it as a string.
+  This function only reads readable text files like .py, .txt, .md, .csv but not binary files like .docx, .jpg or .pdf
     """
   try:
     with open(path, 'r', encoding='utf-8') as f: #to open a file to read
@@ -51,13 +35,15 @@ def read_file(path: Annotated[str, "the location of the file to read"]) -> str:
   except FileNotFoundError:
     return f'Error: {path} not found'
   except Exception as e:
-    return f'Error: {e}'  #catches any other errors and prints it
+    return f'Error: {e}'  
+    #error is an error object and it gets conveted into string automatically by f string
+
 
 @tool
 def list_files(path: Annotated[str, "the location of the folder/directory"]) -> list:
-  """Lists the .py files under the path, already grouped into batches.
+  """Lists all the .py files under the path which are grouped in batches.
 
-  Returns a list of batches. Each batch is a list of full file paths that
+  The funnction returns a list of batches. Each batch is a list of full file paths that
   are small enough to be read together in one go.
   """
   if not os.path.exists(path):
@@ -117,31 +103,25 @@ def write_doc(path: Annotated[str, "the full location of the file to write"], te
   except Exception as e:
     return f'Error: {e}'
 
-#checking all the tools declaration is done correctly
+#To check if all the tools declaration is done correctly
 
-print(write_doc.name)
-print(write_doc.description)
-print(write_doc.args)
+#print(write_doc.name)
+#print(write_doc.description)
+#print(write_doc.args)
 
-#binding the model with tools
-
-from langchain_google_genai.chat_models import GoogleRateLimitError, GoogleAPIError
-#GoogleRateLimitError - 429 - rate or quota limit (per-minute or per-day).
-#GoogleAPIError - 5xx (500, 502, 503, 504) - gateway & server issues
 
 #model is an object without tools
+
 tools = [list_files, read_file, write_doc]
 #tools is a list of tool objects
 
 tools_by_name = {tool.name: tool for tool in tools}
 #tool name to tool object dict
 
-#model_with_tools is an object with tools which is wrapped in retry logic
-model_with_tools = model.bind_tools(tools).with_retry(
-    retry_if_exception_type=(GoogleRateLimitError, GoogleAPIError),
-    stop_after_attempt=4,
-    wait_exponential_jitter=True,
-)
+
+#model_with_tools is an object with tools
+model_with_tools = model.bind_tools(tools)
+
 
 from langchain_core.messages import AnyMessage
 #AnyMessage covers: SystemMessage, HumanMessage, AIMessage, ToolMessage
@@ -160,18 +140,15 @@ class MessagesState(TypedDict):
     llm_calls: int
 
 from langchain_core.messages import SystemMessage
-from prompt import SYSTEM_PROMPT
-#model node
+from api_doc_agent.prompt import SYSTEM_PROMPT
+
+
 
 def model_node(state: MessagesState):
     """LLM decides to use any tools or not"""
 
     return {
-        "messages": [
-            model_with_tools.invoke(
-                [SystemMessage(content = SYSTEM_PROMPT)] + state["messages"]
-                )
-        ],
+        "messages": [model_with_tools.invoke([SystemMessage(content = SYSTEM_PROMPT)] + state["messages"])],
         "llm_calls": state.get('llm_calls', 0) + 1
     }
 
@@ -184,7 +161,7 @@ from langchain_core.messages import ToolMessage
 def tool_node(state: MessagesState):
     """Performs the tool call"""
 
-    result = []
+    tool_responses = []
 
     # The model's request sits in the last message. .tool_calls is a list,
     # because a model can ask for several tools in one response.
@@ -197,16 +174,16 @@ def tool_node(state: MessagesState):
 
         #tool decorator turned the function into a Tool object, so it is run with
         # .invoke() rather than called directly.
-        observation = tool.invoke(tool_call["args"])
+        tool_response = tool.invoke(tool_call["args"])
 
         # The id goes back with the result so the model can pair each answer to
         # the request that produced it. Names are not enough: read_file can be
         # called three times in one turn on three different files.
-        result.append(ToolMessage(content=observation, tool_call_id=tool_call["id"]))
+        tool_responses.append(ToolMessage(content=tool_response, tool_call_id=tool_call["id"]))
 
     # Nodes return a state update, not a value. Only the keys that changed, and
     # messages goes back as a list because the reducer concatenates lists.
-    return {"messages": result}
+    return {"messages": tool_responses}
 
 from typing import Literal
 from langgraph.graph import StateGraph, START, END
@@ -239,6 +216,7 @@ def should_continue(state: MessagesState) -> Literal["tool_node", END]:
 # and compiled using the compile method.
 
 # Build workflow
+#says messages state is the structure of the message
 agent_builder = StateGraph(MessagesState)
 
 # Add nodes
@@ -263,14 +241,29 @@ agent = agent_builder.compile()
 #compile makes the agent a runnable object and also validates everything
 #it raises an error if any of it doesn't match
 
-# Show the agent
-from IPython.display import Image, display
-display(Image(agent.get_graph(xray=True).draw_mermaid_png()))
+# Show the agent - works only in google colab
+#from IPython.display import Image, display
+#display(Image(agent.get_graph(xray=True).draw_mermaid_png()))
 
 # Invoke
 from langchain_core.messages import HumanMessage
 written_this_run.clear()   # start a fresh document rather than appending to the last run
-messages = [HumanMessage(content="Create API documentation for the python files at the location: /content/click")]
-messages = agent.invoke({"messages": messages})
-for m in messages["messages"]:
-    m.pretty_print()
+target_repo = r"C:\Users\shadh\Desktop\projects\vocab-mcp" #r".." so the \s dont cause problen as the escape sequences
+messages = [HumanMessage(content=f"Create API documentation for the python files at the location: {target_repo}")]
+
+
+"""stream_response = agent.stream({"messages": messages})
+full = next(stream_response)
+for block in stream_response:
+  full+=block
+messages = [full]
+
+for m in messages:
+    m.pretty_print()"""
+
+
+for each_node_update in agent.stream({"messages": messages}, stream_mode="updates"):
+    for node_name, node_output in each_node_update.items():
+        print(f"\n===== {node_name} =====")
+        for m in node_output.get("messages", []):
+            m.pretty_print()

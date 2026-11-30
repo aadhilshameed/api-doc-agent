@@ -9,7 +9,7 @@ Your task:
    skip. Then call write_doc with the documentation for the files you read.
 3. Then move to the next batch and do the same. Stop when every batch
    has been handled.
-4. Every write_doc call uses the same path: a file named api_doc.md in the
+4. Every write_doc call uses the same path: a file named api_documentation.md in the
    folder you were given. Each call adds to the end of that one document,
    so send only the documentation for the batch you just read. Never
    re-send documentation you have already written in an earlier call.

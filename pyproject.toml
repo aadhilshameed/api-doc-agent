@@ -8,9 +8,12 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "ipython>=9.19.1",
     "langchain-core>=1.8.5",
     "langchain-google-genai>=4.5.3",
+    "langchain-openai>=1.8.5",
     "langgraph>=1.2.24",
+    "python-dotenv>=1.2.4",
 ]
 
 [project.scripts]
