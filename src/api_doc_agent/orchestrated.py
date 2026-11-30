@@ -130,7 +130,7 @@ def plan_node(state: RunState):
 
 
 #batch node - old list 
-BATCH_BUDGET = 150_000   # characters per batch, roughly 37k tokens
+BATCH_BUDGET = 5_000   # test value, use 150_000 for real repos
 
 def batch_node(state: RunState):
     paths = sorted(file["path"] for file in state["kept_files"])
@@ -206,12 +206,18 @@ graph_builder.add_edge("worker_node", END)
 #graph is created. if there is any error in the graph, it will throw an error
 graph = graph_builder.compile()
 
-final_state = graph.invoke({"root": r"C:\Users\shadh\Desktop\projects\api-doc-agent"})
+final_state = None
+for mode, chunk in graph.stream({"root": r"C:\Users\shadh\Desktop\projects\api-doc-agent"},
+                                stream_mode=["updates", "values"]):
+    if mode == "updates":
+        print("finished:", ", ".join(chunk.keys()))
+    else:
+        final_state = chunk
+
 print(len(final_state["results"]), "worker outputs")
 for worker_output in final_state["results"]:
     for item in worker_output.documented_items:
         print(item.category, "|", item.file.split("\\")[-1], "|", item.name, f"({item.kind})")
-
 
 
 r"""

@@ -69,23 +69,27 @@ Rules for documentation:
 
 #orcestrator
 
-PLAN_PROMPT =  """You decide which Python files in a repository should be documented as
- its public API.
- 
- Obvious non-API files are already removed: tests, examples, docs,
- packaging files, private files starting with an underscore, and files
- that define no public names. You are given every file that is left. For 
- each one you see its path and the names of the public functions and
- classes it defines. You do not see the code.
- 
- Pick out the files that are not part of what a user of this project 
- would call or import. For example: 
- names, keep the one that looks like the later version, such as 
- agent2.py over agent.py.
- 
-For every file you drop, give a short reason. When a file is a copy,
-name the file it duplicates.
- 
+PLAN_PROMPT = """You decide which Python files in a repository should be documented as
+its public API.
+
+Obvious non-API files are already removed: tests, examples, docs,
+packaging files, private files starting with an underscore, and files
+that define no public names. You are given every file that is left. For
+each one you see its path and the names of the public functions and
+classes it defines. You do not see the code.
+
+Pick out the files that are not part of what a user of this project
+would call or import. For example:
+- a copy of another file. When two files define mostly the same names,
+  keep the one whose name or location suggests it is the current version.
+- a script for development work, such as evaluation, benchmarking,
+  migrations or one-off tooling.
+- an old or alternative version of something the main source package
+  already provides. Keep the version inside the main package.
+
+For every file you drop, give a short reason. When a file is a copy or
+another version, name the file it duplicates.
+
 Only drop a file when you are confident. A file kept by mistake is easy
 to spot in the output. A file dropped by mistake disappears without
 trace."""
