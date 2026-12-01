@@ -1,4 +1,4 @@
-"""v3: orchestrator plus parallel workers.
+"""v2: orchestrator plus parallel workers.
 
 The steps run in this order. graph.py wires them together.
 

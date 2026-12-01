@@ -4,8 +4,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from api_doc_agent.orchestrated.models import merge_model
 from api_doc_agent.orchestrated.state import RunState
 from api_doc_agent.orchestrated.usage import call_with_usage
-from api_doc_agent.prompt import MERGE_PROMPT
-from api_doc_agent.schema import MergeOutput
+from api_doc_agent.orchestrated.prompt import MERGE_PROMPT
+from api_doc_agent.orchestrated.schema import MergeOutput
 
 
 def merge_node(state: RunState):

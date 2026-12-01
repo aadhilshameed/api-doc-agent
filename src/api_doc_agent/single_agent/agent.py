@@ -140,7 +140,7 @@ class MessagesState(TypedDict):
     llm_calls: int
 
 from langchain_core.messages import SystemMessage
-from api_doc_agent.prompt import SYSTEM_PROMPT
+from api_doc_agent.single_agent.prompt import SYSTEM_PROMPT
 
 
 

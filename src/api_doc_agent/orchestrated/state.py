@@ -4,7 +4,7 @@ from typing import Annotated
 
 from typing_extensions import TypedDict
 
-from api_doc_agent.schema import WorkerOutput
+from api_doc_agent.orchestrated.schema import WorkerOutput
 
 
 class RunState(TypedDict):

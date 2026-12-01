@@ -5,8 +5,8 @@ from langgraph.types import Send
 from api_doc_agent.orchestrated.models import worker_model
 from api_doc_agent.orchestrated.state import RunState, WorkerInput
 from api_doc_agent.orchestrated.usage import call_with_usage
-from api_doc_agent.prompt import WORKER_PROMPT
-from api_doc_agent.schema import WorkerOutput
+from api_doc_agent.orchestrated.prompt import WORKER_PROMPT
+from api_doc_agent.orchestrated.schema import WorkerOutput
 
 
 def worker_node(worker_input: WorkerInput):
