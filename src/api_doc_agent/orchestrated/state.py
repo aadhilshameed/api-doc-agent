@@ -13,8 +13,9 @@ class RunState(TypedDict):
     kept_files: list[dict]        # what survives Terra's decision
     dropped: list                 # what Terra dropped, with reasons
     batches: list[list[str]]      # the kept paths, grouped into batches
-    results: Annotated[list[WorkerOutput], operator.add]   # one WorkerOutput per worker
+    results: Annotated[list[WorkerOutput], operator.add]   # one WorkerOutput per worker or retry worker
     check_report: dict            # what check found: missing, extra, private and duplicate names
+    retries_used: int             # how many retries have run so far; the loop stops at MAX_RETRIES
     sections: dict[str, str]      # worker's category -> final section name, written by merge, read by render
     document_path: str            # where the finished document was written
     usage: Annotated[list[dict], operator.add]             # one record per model call: tokens and seconds
@@ -22,3 +23,8 @@ class RunState(TypedDict):
 
 class WorkerInput(TypedDict):
     files: list[str]              # the paths in this one batch
+
+
+class RetryInput(TypedDict):
+    files: list[str]                              # the files in this one retry batch
+    missing_names_by_file: dict[str, list[str]]   # file path -> the names no worker documented in it

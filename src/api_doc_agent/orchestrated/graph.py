@@ -13,8 +13,8 @@ from api_doc_agent.orchestrated.state import RunState
 from api_doc_agent.orchestrated.scan import scan_node
 from api_doc_agent.orchestrated.plan import plan_node
 from api_doc_agent.orchestrated.batch import batch_node
-from api_doc_agent.orchestrated.worker import send_batches_to_workers, worker_node
-from api_doc_agent.orchestrated.check import check_node, print_check_report
+from api_doc_agent.orchestrated.worker import retry_worker_node, send_batches_to_workers, worker_node
+from api_doc_agent.orchestrated.check import check_node, print_check_report, send_missing_back_or_merge
 from api_doc_agent.orchestrated.merge import merge_node
 from api_doc_agent.orchestrated.render import render_node
 from api_doc_agent.orchestrated.usage import print_usage_report
@@ -30,6 +30,7 @@ def build_graph():
     graph_builder.add_node("batch_node", batch_node)
     graph_builder.add_node("worker_node", worker_node)
     graph_builder.add_node("check_node", check_node)
+    graph_builder.add_node("retry_worker_node", retry_worker_node)
     graph_builder.add_node("merge_node", merge_node)
     graph_builder.add_node("render_node", render_node)
 
@@ -38,7 +39,8 @@ def build_graph():
     graph_builder.add_edge("plan_node", "batch_node")
     graph_builder.add_conditional_edges("batch_node", send_batches_to_workers, ["worker_node"])
     graph_builder.add_edge("worker_node", "check_node")    # fan-in: check waits for every worker
-    graph_builder.add_edge("check_node", "merge_node")
+    graph_builder.add_conditional_edges("check_node", send_missing_back_or_merge, ["retry_worker_node", "merge_node"])
+    graph_builder.add_edge("retry_worker_node", "check_node")    # after a retry, check again
     graph_builder.add_edge("merge_node", "render_node")
     graph_builder.add_edge("render_node", END)
 

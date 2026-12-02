@@ -24,19 +24,8 @@ to spot in the output. A file dropped by mistake disappears without
 trace."""
 
 
-WORKER_PROMPT = """You document the public API of the Python files you are given.
-
-You are given the full text of a few files from one project. Document
-only what is defined in these files, not names they import.
-
-What to document:
-- Every public function and every public class.
-- Skip anything whose name starts with an underscore. Those are internal
-  and are not part of the API.
-- Skip entry-point functions called main. Nobody imports them, so they
-  are not part of the API.
-
-For every function, document:
+# how to write each entry; shared by the first-pass worker and the retry worker
+HOW_TO_DOCUMENT = """For every function, document:
 - the function name.
 - what it does, in one clear sentence.
 - its parameters: name, type, and what each is for.
@@ -60,6 +49,29 @@ code it belongs to, for example File Handling or Math Operations. Use the
 same category for entries in these files that do the same kind of job.
 """
 
+WORKER_PROMPT = """You document the public API of the Python files you are given.
+
+You are given the full text of a few files from one project. Document
+only what is defined in these files, not names they import.
+
+What to document:
+- Every public function and every public class.
+- Skip anything whose name starts with an underscore. Those are internal
+  and are not part of the API.
+- Skip entry-point functions called main. Nobody imports them, so they
+  are not part of the API.
+
+""" + HOW_TO_DOCUMENT
+
+RETRY_PROMPT = """You fill in entries that an earlier pass left out.
+
+You are given the full text of a few files from one project. At the end
+of the message is a list of public functions and classes, grouped by
+file, that have no entry yet. Document exactly those names and nothing
+else, even if other names in the files look undocumented.
+
+""" + HOW_TO_DOCUMENT
+
 MERGE_PROMPT = """You decide the sections of an API document.
 
 You are given every category name the documentation writers used. Under
@@ -78,4 +90,5 @@ Map every category to the section a reader would look for it under:
 - Put classes that only describe the shape of data, such as schemas and
   models, together in one section, separate from the code that uses them.
 """
+
 
