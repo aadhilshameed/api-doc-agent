@@ -4,9 +4,11 @@ Run with:
     uv run python -m api_doc_agent.orchestrated.graph
     uv run python -m api_doc_agent.orchestrated.graph C:\\path\\to\\repo
 """
+import os
 import sys
 import time
 
+from langfuse.langchain import CallbackHandler
 from langgraph.graph import END, START, StateGraph
 
 from api_doc_agent.orchestrated.state import RunState
@@ -17,6 +19,7 @@ from api_doc_agent.orchestrated.worker import retry_worker_node, send_batches_to
 from api_doc_agent.orchestrated.check import check_node, print_check_report, send_missing_back_or_merge
 from api_doc_agent.orchestrated.merge import merge_node
 from api_doc_agent.orchestrated.render import render_node
+from api_doc_agent.orchestrated.run_report import write_run_report
 from api_doc_agent.orchestrated.usage import print_usage_report
 
 DEFAULT_ROOT = r"C:\Users\shadh\Desktop\projects\api-doc-agent"
@@ -50,17 +53,28 @@ def build_graph():
 def run(root):
     graph = build_graph()
 
+    # Langfuse records every node and model call of this run; it reads its keys from .env
+    langfuse_handler = CallbackHandler()
+    trace_name = "v2 " + os.path.basename(os.path.normpath(root))
+
     start = time.perf_counter()
     final_state = None
-    for mode, chunk in graph.stream({"root": root}, stream_mode=["updates", "values"]):
+    for mode, chunk in graph.stream(
+        {"root": root},
+        stream_mode=["updates", "values"],
+        config={"callbacks": [langfuse_handler], "run_name": trace_name},
+    ):
         if mode == "updates":
             print("finished:", ", ".join(chunk.keys()))
         else:
             final_state = chunk
     wall_seconds = time.perf_counter() - start
 
+    report_path = write_run_report(final_state, wall_seconds)
+
     if not final_state.get("results"):
         print("\nNothing to document.")
+        print("Run report:", report_path)
         return final_state
 
     item_count = sum(len(w.documented_items) for w in final_state["results"])
@@ -75,6 +89,7 @@ def run(root):
     print_usage_report(final_state.get("usage", []), wall_seconds)
 
     print("\nWritten to", final_state["document_path"])
+    print("Run report:", report_path)
     return final_state
 
 
