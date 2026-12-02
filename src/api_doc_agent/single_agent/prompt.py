@@ -51,16 +51,27 @@ For every class, document:
   this section entirely when there are none.
 
 
-Rules for documentation:
-- Use clean Markdown. Each category is an h2 heading (##), and each function
-  or class is an h3 heading (###) under it.
-- Label every entry so the kind is obvious at a glance. Write the heading as
-  "### name (function)" or "### name (class)".
-- Put a horizontal rule (a line of ---) between every function or class, and
-  a blank line before and after every heading, so each entry is clearly
-  separated from the next.
-- Group related functions and classes under category headings (for example,
-  Math Operations or String Utilities) based on what they do.
+Rules for documentation (the same layout as the v2.1 document, so the two can be compared):
+- The very first write_doc call starts with the title "# API Documentation".
+- One section per module (file), as an h2 heading with the name users import
+  it by: the path below the folder you were given, without a leading src/,
+  with dots instead of slashes and no .py. So src/click/core.py becomes
+  "## click.core", and a package's __init__.py becomes the package name
+  ("## click").
+- Inside a section, order the entries alphabetically by name.
+- Write each entry heading as "### name (function)" or "### name (class)".
+- Then the one-sentence summary on its own line.
+- Then "**Parameters:**" (for a class, "**Constructor parameters:**") followed
+  by a list, one line per parameter: - `name` (type): what it is for.
+  Leave out the type in brackets when it is not known.
+- Then "**Returns:** ..." when it returns something.
+- Then "**Raises:**" followed by a list, one line per exception and its
+  condition, only when there are any.
+- For a class, each public method gets an h4 heading ("#### method_name"),
+  its one-sentence summary, its parameters as the same kind of list, and its
+  Returns and Raises lines when they apply.
+- End every entry with a line of --- and leave a blank line before and after
+  every heading and list.
 - Document each definition exactly once, in the file where it is defined.
   If the same name is defined in two different files, those are two
   different things and both get documented.

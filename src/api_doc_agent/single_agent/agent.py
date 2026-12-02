@@ -1,4 +1,8 @@
+import json
 import os
+import sys
+import time
+from datetime import datetime
 
 from dotenv import load_dotenv
 
@@ -138,18 +142,36 @@ class MessagesState(TypedDict):
 
     messages: Annotated[list[AnyMessage], operator.add]
     llm_calls: int
+    usage: Annotated[list[dict], operator.add]    # one record per model call: tokens and seconds
 
 from langchain_core.messages import SystemMessage
 from api_doc_agent.single_agent.prompt import SYSTEM_PROMPT
+from api_doc_agent.orchestrated.usage import cost_of    # same prices as v2.1, so the costs compare
 
 
 
 def model_node(state: MessagesState):
     """LLM decides to use any tools or not"""
 
+    start = time.perf_counter()
+    response = model_with_tools.invoke([SystemMessage(content = SYSTEM_PROMPT)] + state["messages"])
+    seconds = time.perf_counter() - start
+
+    # the token counts are on the reply itself; cache_read is the part of the input OpenAI reused
+    usage = response.usage_metadata or {}
+    record = {
+        "step": "agent",
+        "model": model.model_name,
+        "input_tokens": usage.get("input_tokens", 0),
+        "cached_tokens": usage.get("input_token_details", {}).get("cache_read", 0),
+        "output_tokens": usage.get("output_tokens", 0),
+        "seconds": round(seconds, 1),
+    }
+
     return {
-        "messages": [model_with_tools.invoke([SystemMessage(content = SYSTEM_PROMPT)] + state["messages"])],
-        "llm_calls": state.get('llm_calls', 0) + 1
+        "messages": [response],
+        "llm_calls": state.get('llm_calls', 0) + 1,
+        "usage": [record],
     }
 
 # langchain_google_genai turns Gemini's raw response (candidates -> content ->
@@ -189,12 +211,15 @@ from typing import Literal
 from langgraph.graph import StateGraph, START, END
 
 
+MAX_LLM_CALLS = 50    # a fuse against a runaway loop, set high enough that a normal run never reaches it
+
+
 def should_continue(state: MessagesState) -> Literal["tool_node", END]:
     #python ignores the type hit.. its for me and the editor
     """Decide if we should continue the loop or stop based upon whether the LLM made a tool call"""
 
-    #adding a ceiling - so it doesnt run forever
-    if state.get("llm_calls", 0) > 30:
+    if state.get("llm_calls", 0) >= MAX_LLM_CALLS:
+      print(f"\nStopped: reached the cap of {MAX_LLM_CALLS} model calls before the agent finished.")
       return END
 
     messages = state["messages"]
@@ -247,23 +272,73 @@ agent = agent_builder.compile()
 
 # Invoke
 from langchain_core.messages import HumanMessage
-written_this_run.clear()   # start a fresh document rather than appending to the last run
-target_repo = r"C:\Users\shadh\Desktop\projects\vocab-mcp" #r".." so the \s dont cause problen as the escape sequences
-messages = [HumanMessage(content=f"Create API documentation for the python files at the location: {target_repo}")]
+
+DEFAULT_ROOT = r"C:\Users\shadh\Desktop\test-repos\click"
 
 
-"""stream_response = agent.stream({"messages": messages})
-full = next(stream_response)
-for block in stream_response:
-  full+=block
-messages = [full]
+def write_run_report(state, root, wall_seconds):
+    """Save tokens, time and cost to run_report.json next to the document, like v2.1 does."""
+    usage = state.get("usage", [])
+    document_path = os.path.join(root, "api_documentation.md")
+    report = {
+        "finished_at": datetime.now().isoformat(timespec="seconds"),
+        "root": root,
+        "model": model.model_name,
+        "wall_seconds": round(wall_seconds, 1),
+        "total_cost": round(sum(cost_of(record) for record in usage), 4),
+        "llm_calls": state.get("llm_calls", 0),
+        "hit_call_cap": state.get("llm_calls", 0) >= MAX_LLM_CALLS,
+        "input_tokens": sum(record["input_tokens"] for record in usage),
+        "cached_tokens": sum(record["cached_tokens"] for record in usage),
+        "output_tokens": sum(record["output_tokens"] for record in usage),
+        "usage": [dict(record, cost=round(cost_of(record), 6)) for record in usage],
+        "document_path": document_path if os.path.exists(document_path) else None,
+    }
+    path = os.path.join(root, "run_report.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2)
+    return path, report
 
-for m in messages:
-    m.pretty_print()"""
+
+def print_usage_report(usage):
+    """One line per model call. The input column grows with every call, because the whole history is sent again."""
+    print(f"\n{'call':>4} {'input':>9} {'cached':>9} {'output':>7} {'seconds':>8} {'cost':>9}")
+    for number, record in enumerate(usage, start=1):
+        print(f"{number:>4} {record['input_tokens']:>9} {record['cached_tokens']:>9} "
+              f"{record['output_tokens']:>7} {record['seconds']:>8} ${cost_of(record):>8.4f}")
 
 
-for each_node_update in agent.stream({"messages": messages}, stream_mode="updates"):
-    for node_name, node_output in each_node_update.items():
-        print(f"\n===== {node_name} =====")
-        for m in node_output.get("messages", []):
-            m.pretty_print()
+def run(root):
+    written_this_run.clear()   # start a fresh document rather than appending to the last run
+    messages = [HumanMessage(content=f"Create API documentation for the python files at the location: {root}")]
+
+    start = time.perf_counter()
+    final_state = None
+    for mode, chunk in agent.stream({"messages": messages}, stream_mode=["updates", "values"]):
+        if mode == "updates":
+            for node_name, node_output in chunk.items():
+                print(f"\n===== {node_name} =====")
+                for m in node_output.get("messages", []):
+                    m.pretty_print()
+        else:
+            final_state = chunk    # the full state after each step; the last one is the final state
+    wall_seconds = time.perf_counter() - start
+
+    report_path, report = write_run_report(final_state, root, wall_seconds)
+    print_usage_report(final_state.get("usage", []))
+    print(f"\n{report['llm_calls']} model calls, input {report['input_tokens']} "
+          f"(cached {report['cached_tokens']}), output {report['output_tokens']}")
+    print(f"Total cost ${report['total_cost']:.4f}, wall time {report['wall_seconds']}s")
+    print("Written to", report["document_path"])
+    print("Run report:", report_path)
+    return final_state
+
+
+def main():
+    root = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_ROOT
+    run(root)
+
+
+# runs only when this file is started directly, not when it is imported
+if __name__ == "__main__":
+    main()
