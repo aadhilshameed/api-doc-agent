@@ -1,53 +1,254 @@
 # API Documentation Agent
 
-An agent that reads a Python codebase and then writes API documentation for it.
+A system that reads a Python codebase and writes API documentation for it.
+
+There are two versions in this repo:
+
+| | Version 1: single agent | Version 2.1: orchestrator and workers |
+| --- | --- | --- |
+| Shape | One model in a loop with three tools | A LangGraph pipeline: code steps, one planning call, parallel worker calls, and a retry for anything the workers missed |
+| Models | Gemini 3.6 Flash (later ported to GPT-6.1 Terra) | GPT-6.1 Terra plans, GPT-6 Luna writes |
+| Where | `hand-built/`, `src/api_doc_agent/single_agent/` | `src/api_doc_agent/orchestrated/` |
+| Input tokens on `pallets/click` | 1.18M to 1.61M | 85,584 to 100,262 |
+| Output tokens on `pallets/click` | 28,561 to 41,278 | 33,670 to 35,096 |
+| Cost per run on `pallets/click` | $0.38 | $0.020 to $0.027 |
+| Time per run on `pallets/click` | 153 s | 82 to 85 s |
+
+The two versions ran on different models, so the costs are not directly comparable.
+
+Version 1 worked, but every file it read stayed in the conversation, so it paid for the same code again and again. Version 2 was built to fix that, and to fix the other limitations version 1 left behind (listed in section 4). Version 2.1 is its current form.
 
 ---
 
-## 1. Overview
-
-The agent uses three tools:
-
-- **`list_files`** — lists all the `.py` files in the path, grouped into batches of at most 150,000 characters.
-- **`read_file`** — reads the file in the given path and returns the text as a string.
-- **`write_doc`** — writes the given text in the given path.
-
-The agent is given a path and the system prompt. It calls `list_files` to get the batches, then works through them one at a time: for each batch it decides which files are worth documenting, calls `read_file` on those, and calls `write_doc` with the documentation for that batch. The first write creates `api_doc.md` and later writes append to it. The loop ends when every batch is done and the model replies with no tool call.
-
----
-
-## 2. Two implementations
-
-There are two implementations in this repo rather than version numbers. Git already tracks versions through commits, so the folders separate two implementations, not two releases.
-
-1. **`hand-built/`** — the reason-act-observe loop written by hand against the Gemini API. It is kept frozen in its original form without any changes.
-
-2. **`langgraph/`** — the same agent ported to the LangGraph framework. Development continues here.
-
-### Repository layout
+## 1. Repository layout
 
 ```
 api-doc-agent/
 ├── README.md
+├── api_documentation.md            an earlier v2 run on this repo, kept as example output
+├── pyproject.toml, uv.lock         dependencies (uv project)
 ├── hand-built/
-│   ├── api_doc_agent.ipynb              the original notebook
-│   └── api_doc_agent.py                 exported copy, frozen
-├── langgraph/
-│   ├── api_doc_agent_langgraph.ipynb    the notebook, written for Colab
-│   ├── api_doc_agent_langgraph.py       exported copy of the notebook
-│   └── prompt.py                        SYSTEM_PROMPT, imported by the agent
+│   └── api_doc_agent.py            v1, the loop written by hand on Gemini
+├── src/api_doc_agent/
+│   ├── single_agent/               v1, the LangGraph port, now on GPT-6.1 Terra
+│   │   ├── agent.py                the agent: model, tools, graph and run
+│   │   └── prompt.py               the system prompt
+│   └── orchestrated/               v2.1, one file per step
+│       ├── graph.py                builds the graph and runs it
+│       ├── state.py                the shape of the graph state
+│       ├── models.py               the two model objects
+│       ├── prompt.py               the plan, worker and retry prompts
+│       ├── schema.py               Pydantic shapes for what the models must return
+│       ├── scan.py  plan.py  batch.py  worker.py  check.py  render.py
+│       ├── run_report.py           writes run_report.json: a record of everything in the run
+│       └── usage.py                tokens, time and cost of every model call
 └── evaluation/
-    ├── make_test_repos.py               writes the six fixtures, and scores the output
-    └── verify.py                        checks a run on a real repo
+    ├── make_test_repos.py          the six v1 test fixtures, with a checker
+    └── verify.py                   v1 checks on a real repo
 ```
 
 ---
 
-## 3. How it works
+## 2. Version 2.1: how it works
 
-**The division of labour.** LangChain provides three things: the model object, tool objects, and the message classes (`HumanMessage`, `SystemMessage`, `AIMessage`, `ToolMessage`). The node functions and the `should_continue` function are both written by me. LangGraph holds the state of the graph and decides what runs next based on the graph.
+### The steps
 
-**The graph.**
+| Step | Done by | What it does |
+| --- | --- | --- |
+| scan | code | Walks the repo and finds every `.py` file with its public functions and classes |
+| plan | Terra | Looks at all file paths and names at once and drops files that are not part of the API, with a reason for each |
+| batch | code | Packs the kept files into batches of at most 150,000 characters |
+| worker | Luna, one call per batch, all at once | Reads its batch and returns a list of structured entries, one for each public function or class |
+| check | code | Compares what the workers documented with the public names in the files Terra kept |
+| retry | Luna, only when check finds a missing name, at most 2 times | Documents just the missing names, then check runs again |
+| render | code | Builds `api_documentation.md`, one section per module, like Sphinx and pdoc |
+
+```mermaid
+flowchart LR
+    S([START]) --> scan --> plan --> batch
+    batch -->|one Send per batch| W1[worker]
+    batch --> W2[worker]
+    batch --> W3[worker]
+    W1 --> check
+    W2 --> check
+    W3 --> check
+    check -->|names missing| R[retry worker]
+    R --> check
+    check -->|all documented| render --> E([END])
+```
+
+### The rule behind the split
+
+The orchestrator sees wide and shallow (every path and every name, but no code). The workers see narrow and deep (the full code, but only their own batch).
+
+The scan node (code) walks the repo and removes the files that are obviously not part of the API: test files, private files (names starting with `_`), tooling files such as `setup.py`, and folders such as `tests/`, `docs/`, `examples/` and virtual environments. Then it reads each remaining `.py` file with Python's `ast` module and lists the public functions and classes in it. So, "which names in this file are public?" has one right answer, and code gives it without asking a model.
+
+The resulting list of paths and names goes to the plan node, where the orchestrator (Terra) answers a different question: "do these files need to be documented?" That needs judgement, and it needs the whole repo at once, so a model with the global view does it. For example, it drops legacy copies and dev scripts. Later, the check node uses the same list from scan as its answer key.
+
+### Why this counts as an orchestrator
+
+What makes a workflow different from an orchestrator and workers:
+
+- **Workflow:** the steps are fixed in code.
+- **Orchestrator and workers:** the orchestrator decides the subtasks for the workers at runtime.
+
+In version 2.1, Terra decides at runtime which files the workers get, so it is an orchestrator.
+
+### What each model returns
+
+Every model call returns a structured Pydantic output, set by the schemas in `orchestrated/schema.py`. This is a small part of the schema used by the worker node:
+
+```python
+class DocEntry(BaseModel):
+    file: str = Field(description="the path of the file this is defined in, exactly as given")
+    name: str = Field(description="the name of the function or class")
+    kind: Literal["function", "class"]
+```
+
+Here, `kind` can only be one of two values, `function` or `class`, because `Literal` restricts it. Some fields also have a description, which tells the model what output is expected. These field descriptions are treated as part of the prompt. See `orchestrated/schema.py` for all the schemas.
+
+### The model's output is checked by code
+
+The output of each model is checked by code before it is used:
+
+- **Plan:** if the orchestrator (Terra) returns a path to drop that it was never given, a message is printed and the drop is ignored.
+- **Workers:** if a worker returns an entry whose file is not in the batch it was given, a message is printed and the entry is dropped.
+- **Check:** if a public name has no entry, a retry worker gets just that name and its file, at most 2 times. The log and `run_report.json` name every missing entry, what each retry fixed, and anything still missing.
+
+### Why switch models
+
+Price per million tokens:
+
+| Model | Used for | Input | Cached input | Output |
+| --- | --- | --- | --- | --- |
+| GPT-6.1 Terra, effort medium | v2.1 plan | $1.00 | $0.05 | $5.00 |
+| GPT-6 Luna, effort high | v2.1 workers and retry | $0.10 | $0.01 | $0.50 |
+| Gemini 3.6 Flash and 3.8 Flash, from 1 January 2027 | v1 | $1.50 | $0.15 | $7.50 |
+
+The orchestrator (Terra) has one small job. It looks at the list of file paths and the public function and class names in each file, and then decides which files to drop. So its input is short, and the plan call costs very little even with the stronger model.
+
+However, this small job carries a big responsibility. Every file it keeps goes to a worker, and every file it drops is never documented. Moreover, the check node cannot catch a file that was dropped by mistake, because it only checks the files that were kept. Hence, this is the one step where saving money on the model is not worth the risk.
+
+The workers are the opposite. They read the full code of every kept file, so they carry almost all the tokens of a run. On the other hand, their job is narrower: document what is in front of them, in the shape the schema sets. So they get the cheapest model (Luna), and so does the retry step.
+
+I moved off Gemini for four reasons:
+
+1. Terra 6.1 is newer (October 2026, against September 2026 for Gemini 3.8 Flash, which is the newer version of 3.6 Flash).
+2. In my AI Project (a second semester course at my university), I compared several models on an image extraction task, and Gemini 3.6 Flash and 3.8 Flash were both the slowest to finish. Gemini took a median of 8.7 s per letter, against 3.5 s for Terra (medium). This is time per task, not output speed.
+3. Gemini 3.6 Flash has been on a discounted price since August 2026 ($0.75 input, $3.75 output per million tokens), and the price doubles from January 2027. From then on, Terra's price per token is a third lower than Gemini's.
+4. I wanted hands-on experience with the OpenAI API, which I had not used much before.
+
+---
+
+## 3. Results on `pallets/click`
+
+Target: `pallets/click`. Scan kept 10 files (372,226 characters). The rest were tests, docs, examples or files with no public names.
+
+| | v1: 4 runs (3 in September, 1 on 2 December) | v2: 3 runs (30 November and 2 December) | v2.1: 3 runs (2 December) |
+| --- | --- | --- | --- |
+| Models | Gemini 3.6 Flash | Terra and Luna | Terra and Luna |
+| Model calls | 16 to 20 | 5 (1 plan, 3 workers, 1 to choose sections) | 4 to 5 (1 plan, 3 workers, 1 retry when needed) |
+| Input tokens | 1,176,730 to 1,609,436 | 88,165 to 88,211 | 85,584 to 100,262 |
+| Output tokens | 28,561 to 41,278 | 34,800 to 42,586 | 33,670 to 35,096 |
+| **Entries (out of 107)** | **98 to 107: one run left out 9, and another left out 1, without any sign** | **105 to 107: every missing entry is printed by name** | **107 in all 3 runs: one run missed 2, and the retry added them** |
+| **Sections** | **10 to 13, grouped by what the functions and classes have in common** | **13 to 14, grouped by what the functions and classes have in common** | **10, one per module (file), the same every run** |
+| Wall time | 153 s | 87 to 122 s | 82 to 85 s |
+| Cost | $0.38 | $0.021 to $0.030 | $0.020 to $0.027 |
+
+### Version 1 against version 2.1
+
+| | v1 | v2.1 | Change |
+| --- | --- | --- | --- |
+| Input tokens | 1.18M to 1.61M | 85,584 to 100,262 | 12 to 19 times fewer |
+| Output tokens | 28,561 to 41,278 | 33,670 to 35,096 | about the same |
+| Entries left out (out of 107) | 0 to 9, without any sign | 0 in all 3 runs | missing names are caught and retried |
+| Sections | 10 to 13, by what the items have in common | 10, one per module | the same every run |
+| Wall time | 153 s | 82 to 85 s | about 1.8 times faster |
+| Cost per run | $0.38 | $0.020 to $0.027 | 14 to 19 times cheaper: Terra only plans (one small call), and the much cheaper Luna does the subtasks, which carry almost all the tokens |
+
+v1's time and cost come from run 4, since they were not recorded in September.
+
+### Why the merge node was retired
+
+In v2, every worker gave each function or class a category (two or three words naming what it does), and a merge node (Luna, retired in v2.1) then looked at all the category names the workers produced and grouped them into broader categories, which became the sections of the document. This is what it did in one v2 run:
+
+```mermaid
+flowchart TB
+    a[Error Handling] --> s1[CLI Errors]
+    b[CLI Exceptions] --> s1
+    d[Option Handling] --> s2[Parameter Handling]
+    e[Argument Handling] --> s2
+```
+
+On top are the workers' category names, and below are the sections the merge node chose. The idea was sound: each worker saw only its own files, so a step with the view of the whole project could pull their names together. However, the sections were not the same across runs: the three v2 runs gave 13 and 14 sections, with different names each time. For example, the same worker category ended up in a different section from one run to the next:
+
+```mermaid
+flowchart TB
+    T[Terminal Interaction] -->|run 2| T2[Terminal Interaction]
+    T -->|run 3| T3[Terminal Utilities]
+    P[Parameter Types] -->|run 2| P2[Parameter Types]
+    P -->|run 3| P3[Parameter Handling]
+```
+
+The reason being, it was hard to tell the model exactly how broad a section should be. So I looked at how the most widely used API documentation tools (Sphinx and pdoc) do it, and they group the document by module. Hence, v2.1 drops the merge node and groups the document by module (file) in code, so it gives the same 10 sections on every run. Moreover, v2.1 adds a retry for any public name the workers missed.
+
+---
+
+## 4. Version 1 limitations addressed in version 2.1
+
+| v1 limitation | v2.1 |
+| --- | --- |
+| File contents stay in the conversation, so input reached 1.5M tokens against 93K of source | **Fixed.** Each worker sees only its batch. The total input tokens across all the model calls on click: 85,584 to 100,262 |
+| Categories are re-derived every run, so the organisation is not reproducible | **Fixed.** The document is grouped by module in code, so the layout is the same every run |
+| The agent read each batch, wrote its documentation and called `write_doc` to append it to the file. So a category split between batches could not be merged | **Fixed.** Render builds the whole document once, at the end |
+| `.invoke()` gives no sign of progress | **Fixed.** `graph.stream()` prints each step as it finishes |
+| `written_this_run` lives as long as the session | **Fixed.** Gone, since the file is written once |
+| A dropped entry gives no signal | **Fixed.** The check node lists every missing, extra, private or duplicated name by file |
+
+---
+
+## 5. Version 2.1: known limitations
+
+| Limitation | Effect |
+| --- | --- |
+| Terra sees the file paths and their public function and class names, but not the code | A copied file with renamed functions would not be recognised as a copy |
+| A name counts as public when it has no leading underscore. The package's `__init__.py` is not read, so neither its `__all__` list nor the names it imports decide what is public | Small internal helpers that a library does not export (for example `hidden_prompt_func` in click) are still documented |
+
+---
+
+## 6. Running version 2.1
+
+Needs Python 3.14, [uv](https://docs.astral.sh/uv/) and an OpenAI API key.
+
+```bash
+git clone https://github.com/aadhilshameed/api-doc-agent.git
+cd api-doc-agent
+uv sync
+```
+
+Copy `.env.example` to `.env` and put your key after `OPENAI_API_KEY=`. Never commit `.env`.
+
+```bash
+uv run python -m api_doc_agent.orchestrated.graph path/to/repo
+```
+
+`-m` runs the module by its import name, so it is written with dots and without `.py`. Without a path, it documents this repo.
+
+The document is written to `api_documentation.md` inside the target folder. The terminal shows each step as it finishes, then the check report (with any retries and the names they fixed), and a table of tokens, time and cost for every model call. It also writes `run_report.json` next to the document, with a full record of the run. If Langfuse keys are in `.env`, each run is also traced in Langfuse.
+
+---
+
+## 7. Version 1: the single agent
+
+### How it works
+
+The agent has three tools:
+
+- **`list_files`:** lists the `.py` files in the path, grouped into batches of at most 150,000 characters.
+- **`read_file`:** returns the text of one file.
+- **`write_doc`:** writes text to the document. The first write in a run creates the file, and later writes append.
+
+The model gets the path and the system prompt. It calls `list_files`, then for each batch decides which files are worth documenting, reads them, and writes the documentation for that batch. The loop ends when the model replies with no tool call.
 
 ```mermaid
 flowchart TD
@@ -59,181 +260,76 @@ flowchart TD
     T --> M
 ```
 
-LangGraph is the orchestrator. It hands the state to the appropriate node and routes at a conditional edge by calling `should_continue`. No node ever calls another; every arrow passes through LangGraph.
+LangChain provides the model object, the tools and the message classes. LangGraph holds the state and decides what runs next. No node ever calls another, because every arrow passes through LangGraph.
 
-**The state.** It follows a schema with two keys: `messages` and `llm_calls`. `messages` is a list of `AnyMessage`, and the new list of messages returned by any node gets appended because of the `operator.add` reducer. The value of the old `llm_calls` gets replaced by the new one, since there is no reducer mentioned, so LangGraph uses the default operation, which is to replace.
+The state has two keys. `messages` uses the `operator.add` reducer, so new messages are appended. `llm_calls` has no reducer, so the new value replaces the old one.
 
-**One pass through the loop.** The agent gets invoked by the user with a `HumanMessage` passed as the initial state. LangGraph handles the state now and starts from where the graph begins. It moves from START to the model node through an edge and passes the state to it. There, the messages from the state along with the `SYSTEM_PROMPT` get passed to the model object, which makes an HTTP call to the actual model. The response of the model along with the new `llm_calls` gets returned to LangGraph. `llm_calls` is incremented only at the model node, since it represents the total number of times the model is called. LangGraph merges the returned dict, appending to `messages` and replacing `llm_calls`.
+**Design decisions:**
 
-LangGraph then sees the conditional edge from the model node and calls `should_continue` to decide which route to take. That function checks two things. Is the total `llm_calls` more than 30? If so, it returns the label END. If not, it checks the second condition: are there any tool calls in the last message from the model? If there are, it returns the `tool_node` label. LangGraph routes to the node that the label points to.
+1. `list_files` batches by size, because one `write_doc` call must stay under the model's output limit.
+2. Code filters by `.py`, and the model decides which of those files matter.
+3. `write_doc` decides between creating and appending, so the model can never get that wrong.
+4. Tools return errors as strings instead of raising. So the run does not crash, and the model can see the error and correct itself.
+5. Retry catches only `GoogleRateLimitError` (429) and `GoogleAPIError` (5xx). The shared parent `ChatGoogleGenerativeAIError` also covers 400 and 401, so catching it would retry a bad API key four times. I checked the class tree with `__mro__` before deciding.
 
-If it was `tool_node`, the current state gets passed there, each tool call gets executed, and it returns a state with all the results contained. LangGraph appends the messages and passes the new state to the model node, the model processes the new information and returns its response, the state gets updated, and LangGraph is again at the same conditional edge. This loop continues until there are no tool calls, and then the graph gets routed to END.
+### Results (September, Gemini 3.6 Flash)
 
-**Design decisions.**
+Target: `pallets/click`, 90 Python files, 29,121 lines. The agent read 11 files and skipped the other 79 using the skip rules in the prompt.
 
-1. `list_files` batches by size, because one `write_doc` argument must stay under the 64K output ceiling of the chosen model.
-
-2. The code filters by `.py`; the model decides which of those are worth documenting. The first is hardcoded, the second is judged.
-
-3. `write_doc` decides truncate-versus-append. The model never controls that decision and hence it can never get it wrong.
-
-4. Tools return error strings rather than raising. So the graph does not end there. Instead, the model learns of the error and changes its decision.
-
-5. Retry catches two specific exceptions: `GoogleRateLimitError`, which handles the 429 rate-limit error, and `GoogleAPIError`, which covers the 5xx server and gateway errors. The shared parent class `ChatGoogleGenerativeAIError` was deliberately not used, because it also covers the 400 and 401 classes, so catching it would mean retrying a bad API key four times with exponential backoff. I checked the inheritance chain with `__mro__` before deciding rather than guessing from the names. It only retries what clears with time, never what is wrong in the request itself.
-
----
-
-## 4. Results
-
-Target repo was `pallets/click`: 90 Python files, 29,121 lines. The numbers will shift as the project changes. The agent read 11 of those files, 10,496 lines. It skipped the other 79 by applying the skip rules in the prompt, rather than a hardcoded list in the code. These rules describe what to skip, such as test files and example folders, so they hold across projects that name those folders differently.
-
-|                                                       | Run 1      | Run 2      | Run 3      |
-| ----------------------------------------------------- | ---------- | ---------- | ---------- |
-| Batch budget (chars)                                  | 60,000     | 150,000    | 150,000    |
-| Model calls                                           | 20         | 17         | 18         |
+| | Run 1 | Run 2 | Run 3 |
+| --- | --- | --- | --- |
+| Batch budget (characters) | 60,000 | 150,000 | 150,000 |
+| Model calls | 20 | 17 | 18 |
 | Tool calls (`list_files` / `read_file` / `write_doc`) | 1 / 11 / 7 | 1 / 11 / 4 | 1 / 12 / 4 |
-| Entries                                               | 107        | 106        | 107        |
-| Categories                                            | 10         | 10         | 13         |
-| Output bytes                                          | 90,503     | 67,842     | 79,893     |
-| Output lines                                          | 2,532      | 1,897      | 1,983      |
-| Input tokens                                          | 1,609,436  | 1,407,436  | 1,471,499  |
-| Output tokens                                         | 28,561     | 41,278     | 36,822     |
+| Entries | 107 | 106 | 107 |
+| Categories | 10 | 10 | 13 |
+| Output bytes | 90,503 | 67,842 | 79,893 |
+| Input tokens | 1,609,436 | 1,407,436 | 1,471,499 |
+| Output tokens | 28,561 | 41,278 | 36,822 |
 
-Every figure in the table is measured. The cost estimate below is the only figure derived from pricing rather than observed.
+Run 2 left out one public function (`hidden_prompt_func` in `termui.py`), and nothing in the output showed that anything was missing. None of the runs had duplicates or private names, and the eight main classes I checked were in all three. The content was close to stable across runs, but the categories were not.
 
-Three consecutive runs produced 107, 106 and 107 entries. Runs 1 and 3 were identical. Run 2 omitted a single public function, `hidden_prompt_func` in `termui.py`, and nothing in the output indicated anything was missing. All three runs had no duplicate headings or private names, and the eight main public classes I checked (`Command`, `Group`, `Option`, `Argument`, `Context`, `Choice`, `Path`, `CliRunner`) appeared in all three. Run 3 also made an extra `read_file` call on a path that does not exist (hallucinated path).
+### Fixtures
 
-Run 3 produced 13 categories, splitting one category from runs 1 and 2 into three. The category names also differed between runs even when the grouping was the same. Gemini 3.6 Flash ignores `temperature`, so there is no setting that would make these runs deterministic. The content is close to stable across runs, but the organisation is not.
-
-Across the three runs, input tokens ranged from 1.41M to 1.61M, output from 28,561 to 41,278, and model calls from 17 to 20. The cost per run is roughly €0.30 to €0.40 at current Gemini 3.6 Flash pricing.
-
----
-
-## 5. Verification
-
-The fixtures verify edge cases where the agent might fail to generate accurate API documentation. Checking correctness manually on click is impractical since nobody knows the expected answer for 90 files, and testing against a single repository will not cover every way the agent can fail. So I built six cases where the agent could plausibly fail, each with a known correct answer. The checker verifies that the expected names are present, that forbidden names are absent, and that there are no duplicates in the documentation.
+Checking click by hand is not practical, because nobody knows the right answer for 90 files. So I built six small folders, each with a known right answer:
 
 | Fixture | What it tests | Result |
-| ------- | ------------- | ------ |
+| --- | --- | --- |
 | A | Public versus private names in a flat folder | Skipped all private names |
-| B | A test file in the same flat folder as the source, with no `tests/` directory to signal it | Skipped it on the filename alone |
-| C | A realistic tree: `src/`, `tests/`, `docs/`, `setup.py`, and an `__init__.py` that only re-exports | Documented each name only where it is defined |
-| D | Docstrings that contradict the code, and a file with no docstrings at all | Documented the code, not the docstring, in every case |
-| E | The same name defined in two modules, plus inheritance, nested functions and decorators | Documented both functions, documented inherited methods, skipped the nested inner function, labelled the decorators |
-| F | A folder with nothing public to document | Stated there was nothing to document |
+| B | A test file next to the source, with no `tests/` folder | Skipped it from the filename alone |
+| C | `src/`, `tests/`, `docs/`, `setup.py`, and an `__init__.py` that only re-exports | Documented each name only where it is defined |
+| D | Docstrings that contradict the code, and a file with no docstrings | Documented the code, not the docstring |
+| E | The same name in two modules, inheritance, nested functions, decorators | Documented both functions, skipped the nested one |
+| F | Nothing public to document | Said there was nothing to document |
 
-The agent passed all six cases. It also labelled the Python decorators correctly, which the prompt never asked for. In fixtures D and E the checker verified the names, but I read the descriptions by hand, since a fluent wrong description passes every automatic check.
+The fixtures caught two real bugs. First, the prompt said to document each **name** once, so the same name in two modules lost one entry. It now says each **definition**. Second, the checker itself was broken: it reported PASS on fixture F even though test functions were documented, because heading labels had changed.
 
-**Two critical bugs were caught:**
+### Findings
 
-1. The prompt said to document each **name** exactly once, but in fixture E there were two functions with the same name in different modules doing different things. That rule existed to stop re-exports being documented twice, but it backfired. The prompt was changed to document each **definition** exactly once, so the same name in different files produces different entries.
+**1. A run can succeed and still be wrong.** An early run produced 126 entries: zero classes and 61 private internals. The prompt said "for every function you find", and the model did exactly that. The fix was a prompt change.
 
-2. Fixture F exposed a broken checker. The agent documented the test functions, which is a failure, but the checker still reported PASS because it stopped checking after the `(function)` and `(class)` labels were added to the headings.
+**2. It reads the code, not the docstring.** A function documented as returning True for odd numbers was described as "True when n is even", which is what the code does. A class with no docstring was correctly described as a token bucket, a term that appears nowhere in the source.
 
----
+**3. Order in the prompt changed the cost, not the output.** The skip rules sat below the instruction to read every file in a batch. So the agent read every test file, then correctly documented none of them. Moving the rules up cut a run from 31 calls and rising to 20. The output was already right, so nothing in it showed the waste.
 
-## 6. Findings
+**4. It corrected its own hallucination.** In one run it called `read_file` on a path that does not exist. The tool returned the error as a string, and the next call used the right path. If the tool had raised, the run would have died.
 
-**1. A run can succeed and still be wrong.** The agent completed the run on click and generated 126 entries, of which zero were classes and 61 were private internals. It missed click's core classes (`Command`, `Group`, `Option`, `Context` and others) because my prompt said "for every function you find, document..." and the model obeyed literally.
+**5. Where the tokens went.** The source was about 93,000 tokens, but input was 1.4M to 1.6M, because every call resends the whole conversation and every file read stays in it. Raising the batch budget from 60,000 to 150,000 characters cut model calls from 20 to 17 but input by only 12 percent. So batch size was never the problem: keeping read files in the conversation was. That finding is what version 2 is built on.
 
-**2. The agent reads the code, not the docstrings.** Fixture D gave the agent three contradicting docstrings and two others with no docstring, to check whether it was reading the code or the docstring. One example of each:
+### Running version 1
 
-- Function `is_even`: its docstring said the function returns True for odd numbers, but the agent wrote "True when n is even".
-- Class `RateBucket`: it had no docstring, but the agent correctly described it as implementing a token bucket algorithm. The name "token bucket" appears nowhere in the source.
+The September results above came from the LangGraph version on Gemini, run as a notebook in Colab. That notebook is no longer in the repo, but it is kept under the git tag `v1-gemini`. The first version, with the loop written by hand on Gemini, is in `hand-built/`. It was first written in Colab, so I changed only what it needed to run as a plain script: the API key comes from `.env`, the folder to document is set in `TARGET_REPO`, the model is `gemini-3.6-flash` (since `gemini-2.5-flash` is now closed to new users), and the loop stops after 30 model calls. The Colab original is kept under the same tag.
 
-**3. The agent caught the implicit exception and missed the explicit one.** `BaseReader.read` has no `raise` anywhere and its docstring says nothing about exceptions. The agent documented `FileNotFoundError` and `OSError` on `read()` because it knew that Python's `open()` raises those. At the same time, it missed the explicit `raise ValueError` in `normalise_email`, even though the prompt asks for exceptions and the conditions that cause them. The same capability that got `open()` right could invent an exception that does not exist, and unlike a hallucinated file path, nothing in the system would catch it.
+While converting it, I found that its retry never worked. It caught `ResourceExhausted` from `google.api_core`, but the `google-genai` SDK raises its own `errors.ClientError` with code 429. So the retry never caught a single rate limit, and the 13 second sleep after every call is what really kept it under the limit. It now catches `ClientError` and retries only on 429.
 
-**4. Every fix was a prompt change; the graph, tools and state were never touched.** Initially the skip rules were under "Rules for documentation", below the step that said to call `read_file` on every file in the batch. So they governed what got documented, not what got read. The agent read every test and example file, then correctly documented none of them. Moving that block above the read instruction, and adding that it should never read a file it had decided to skip, cut the run from 31 calls and climbing to 20. In this case the output was already correct and only the cost was wrong, which is why nothing about the output would have revealed it. Other prompt fixes were: documenting classes, skipping private names, adding exceptions, labels and separators.
-
-**5. Hallucination and self-correction.** In the third run, the agent called `read_file` on `/content/click/decorators.py`, a path that does not exist. The tool returned an error as a string and the agent retried with the correct path on the next call. That worked because the tools return errors as strings instead of raising. If `read_file` had crashed, the graph would have died on a hallucinated path. The failure message included the wrong path, so it became information the model could act on.
-
-**6. Token cost.** The source the agent read was 372,135 characters, roughly 93,000 tokens (estimating 1 token to 4 characters). Input tokens billed were 1.4 to 1.6 million, roughly 16 times the size of the code. The cause is that the model is stateless, every call carries the whole conversation, and `operator.add` only appends. `core.py` was read once and transmitted around 15 times (an estimate). The context window and the tokens billed are different quantities: the conversation held almost 130,000 tokens at its largest, well within the limit, while the 1.5 million is the cumulative input across 18 model calls. When the batch budget was raised from 60,000 to 150,000 characters, the `write_doc` calls dropped from 7 to 4 and model calls from 20 to 17, but input tokens fell only 12%. Batch tuning is not where the cost lives. The cost is that every file read stays in the conversation for the rest of the run, so the fix has to remove them once they are documented.
-
----
-
-## 7. Known limitations
-
-All the fixes proposed here will be implemented in version 2 of this agent.
-
-| Limitation | Proposed fix |
-| ---------- | ------------ |
-| File contents stay in state for the whole run, so input tokens reach 1.5M against 93K of source | Drop documented contents from state, and carry forward a JSON list of what has already been written |
-| Categories and their names are re-derived every run, so the organisation is not reproducible | Have `write_doc` take JSON instead of markdown, then build the document from that data in code |
-| `write_doc` appends to the end of the file, so a category split across batches cannot be merged afterwards | Solved by the JSON change above |
-| `.invoke()` returns only when the graph finishes, so a long run gives no sign of progress or where it is stuck | Use `.stream()` |
-| `written_this_run` is session-scoped, so a second run in the same session appends to the first | Currently cleared manually before each run. Scoping it to the graph would remove the need |
-| A dropped entry produces no signal, as run 2 showed | Parse the source with `ast` to get every public function and class, apply the same skip rules, and compare that list against the headings in the generated document |
-
----
-
-## 8. Running it
-
-The LangGraph version is written for Google Colab. It installs its dependencies with `!pip` and reads the Gemini API key from Colab Secrets.
-
-**1. Get a Gemini API key** from Google AI Studio.
-
-In Colab, open the key icon in the left sidebar and add a secret named `Gemini_key` with the key as its value. Do not paste the key into a cell.
-
-Outside Colab, install the packages with pip and set `GOOGLE_API_KEY` in your environment instead:
+To run it, add `GEMINI_API_KEY=` with your key to `.env`, set `TARGET_REPO` at the top of the file, then run it by path (it is a plain script, not part of the package):
 
 ```bash
-pip install langgraph langchain-google-genai langchain-core
-export GOOGLE_API_KEY="your-key-here"
+uv run python hand-built/api_doc_agent.py
 ```
 
-`prompt.py` must sit next to the agent file, since the agent imports `SYSTEM_PROMPT` from it.
-
-**2. Clone a repository to document.**
+`src/api_doc_agent/single_agent/agent.py` is the LangGraph version of the agent, ported to GPT-6.1 Terra. Set `target_repo` at the bottom of the file, then run:
 
 ```bash
-git clone --depth 1 https://github.com/pallets/click.git
+uv run python -m api_doc_agent.single_agent.agent
 ```
-
-**3. Count the Python files before running.**
-
-```bash
-find click -name "*.py" | wc -l
-```
-
-The agent stops after 30 model calls, and a run needs roughly one call per file it decides to read plus a few for listing and writing. Click has 90 Python files, of which the agent documented 11, and that took 17 to 20 calls. Counting first costs nothing and avoids a wasted run.
-
-**4. Run the agent.**
-
-```python
-written_this_run.clear()
-
-messages = [HumanMessage(content="Create API documentation for the Python files at the location: /content/click")]
-messages = agent.invoke({"messages": messages})
-
-for m in messages["messages"]:
-    m.pretty_print()
-```
-
-The documentation is written to `api_doc.md` inside the folder you pointed it at.
-
-**5. Check the output.**
-
-```python
-from verify import summarise, token_usage
-
-summarise("/content/click/api_doc.md")
-token_usage(messages)
-```
-
-`summarise` reports the entry count, how many are classes, any private names that leaked through, and any duplicate headings. `token_usage` reports what the run cost in tokens.
-
-### Running the fixtures
-
-```python
-exec(open("evaluation/make_test_repos.py").read())
-create_all()
-```
-
-That writes six folders under `/content`, each testing a different way the agent could fail. Point the agent at one, then score the result:
-
-```python
-check("test_a")
-show("test_d", "is_even")
-```
-
-`check` reports whether the expected names are present, whether any forbidden names appear, and whether anything is duplicated. `show` prints what the agent wrote under a given heading, which is needed for fixtures D and E where a fluent but wrong description would pass every automatic check.
