@@ -1,5 +1,7 @@
 # API Documentation Agent
 
+[![version](https://img.shields.io/badge/version-2.1-8250df)](https://github.com/aadhilshameed/api-doc-agent/tree/v2.1)
+
 A system that reads a Python codebase and writes API documentation for it.
 
 There are two versions in this repo:
@@ -170,23 +172,11 @@ Target: `pallets/click`. Scan kept 10 files (372,226 characters). The rest were 
 
 In v2, every worker gave each function or class a category (two or three words naming what it does), and a merge node (Luna, retired in v2.1) then looked at all the category names the workers produced and grouped them into broader categories, which became the sections of the document. This is what it did in one v2 run:
 
-```mermaid
-flowchart TB
-    a[Error Handling] --> s1[CLI Errors]
-    b[CLI Exceptions] --> s1
-    d[Option Handling] --> s2[Parameter Handling]
-    e[Argument Handling] --> s2
-```
+![The merge node grouped worker categories into sections](docs/images/merge_what.svg)
 
-On top are the workers' category names, and below are the sections the merge node chose. The idea was sound: each worker saw only its own files, so a step with the view of the whole project could pull their names together. However, the sections were not the same across runs: the three v2 runs gave 13 and 14 sections, with different names each time. For example, the same worker category ended up in a different section from one run to the next:
+On the left are the workers' category names, and on the right are the sections the merge node chose. The idea was sound: each worker saw only its own files, so a step with the view of the whole project could pull their names together. However, the sections were not the same across runs: the three v2 runs gave 13 and 14 sections, with different names each time. For example, the same worker category ended up in a different section from one run to the next:
 
-```mermaid
-flowchart TB
-    T[Terminal Interaction] -->|run 2| T2[Terminal Interaction]
-    T -->|run 3| T3[Terminal Utilities]
-    P[Parameter Types] -->|run 2| P2[Parameter Types]
-    P -->|run 3| P3[Parameter Handling]
-```
+![The same worker category went to a different section in run 2 and run 3](docs/images/merge_why.svg)
 
 The reason being, it was hard to tell the model exactly how broad a section should be. So I looked at how the most widely used API documentation tools (Sphinx and pdoc) do it, and they group the document by module. Hence, v2.1 drops the merge node and groups the document by module (file) in code, so it gives the same 10 sections on every run. Moreover, v2.1 adds a retry for any public name the workers missed.
 
