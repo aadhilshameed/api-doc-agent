@@ -65,19 +65,7 @@ api-doc-agent/
 | retry | Luna, only when check finds a missing name, at most 2 times | Documents just the missing names, then check runs again |
 | render | code | Builds `api_documentation.md`, one section per module, like Sphinx and pdoc |
 
-```mermaid
-flowchart LR
-    S([START]) --> scan --> plan --> batch
-    batch -->|one Send per batch| W1[worker]
-    batch --> W2[worker]
-    batch --> W3[worker]
-    W1 --> check
-    W2 --> check
-    W3 --> check
-    check -->|names missing| R[retry worker]
-    R --> check
-    check -->|all documented| render --> E([END])
-```
+![Version 2.1 pipeline: scan, plan (Terra), batch, one worker per batch (Luna), check with a retry loop, render](docs/images/pipeline.svg)
 
 ### What Terra sees and what the workers see
 
