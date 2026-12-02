@@ -32,8 +32,25 @@ def check_node(state: RunState):
         "duplicates": sorted(p for p, n in counts.items() if n > 1),
     }
     # the first check has no report before it; every later check comes right after a retry
-    retries_used = state.get("retries_used", 0) + (1 if "check_report" in state else 0)
-    return {"check_report": report, "retries_used": retries_used}
+    if "check_report" not in state:
+        return {"check_report": report, "retries_used": 0}
+
+    retries_used = state["retries_used"] + 1
+    sent = [tuple(pair) for pair in state["check_report"]["missing"]]   # what the retry was asked for
+    still_missing = set(report["missing"])
+    history_entry = {
+        "retry": retries_used,
+        "sent": [name_in_file(pair) for pair in sent],
+        "fixed": [name_in_file(pair) for pair in sent if pair not in still_missing],
+        "still_missing": [name_in_file(pair) for pair in sent if pair in still_missing],
+    }
+    return {"check_report": report, "retries_used": retries_used, "retry_history": [history_entry]}
+
+
+def name_in_file(pair):
+    """('src/click/termui.py', 'prompt') -> 'termui.py prompt', short enough to read in a log."""
+    path, name = pair
+    return f"{os.path.basename(path)} {name}"
 
 
 def send_missing_back_or_render(state: RunState):
@@ -42,7 +59,7 @@ def send_missing_back_or_render(state: RunState):
     if not missing:
         return "render_node"
     if state["retries_used"] >= MAX_RETRIES:
-        still_missing = ", ".join(f"{os.path.basename(path)} {name}" for path, name in missing)
+        still_missing = ", ".join(name_in_file(pair) for pair in missing)
         print(f"Gave up after {MAX_RETRIES} retries. Still missing: {still_missing}")
         return "render_node"
 
@@ -52,8 +69,9 @@ def send_missing_back_or_render(state: RunState):
         names_by_file.setdefault(path, []).append(name)
     batches = pack_into_batches(sorted(names_by_file))
 
+    names = ", ".join(name_in_file(pair) for pair in missing)
     print(f"Retry {state['retries_used'] + 1} of {MAX_RETRIES}: sending {len(missing)} missing names "
-          f"in {len(batches)} batch(es) to the retry worker")
+          f"in {len(batches)} batch(es) to the retry worker: {names}")
     return [Send("retry_worker_node",
                  {"files": batch, "missing_names_by_file": {path: names_by_file[path] for path in batch}})
             for batch in batches]

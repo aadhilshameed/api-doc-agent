@@ -16,6 +16,7 @@ class RunState(TypedDict):
     results: Annotated[list[WorkerOutput], operator.add]   # one WorkerOutput per worker or retry worker
     check_report: dict            # what check found: missing, extra, private and duplicate names
     retries_used: int             # how many retries have run so far; the loop stops at MAX_RETRIES
+    retry_history: Annotated[list[dict], operator.add]     # one entry per retry: what was sent, what got fixed
     document_path: str            # where the finished document was written
     usage: Annotated[list[dict], operator.add]             # one record per model call: tokens and seconds
 

@@ -75,9 +75,13 @@ def run(root):
         return final_state
 
     item_count = sum(len(w.documented_items) for w in final_state["results"])
-    print(f"\n{len(final_state['results'])} workers, {item_count} items")
+    steps = [record["step"] for record in final_state.get("usage", [])]
+    print(f"\n{steps.count('worker')} workers, {steps.count('retry')} retry calls, {item_count} items")
 
     print_check_report(final_state["check_report"])
+    for entry in final_state.get("retry_history", []):
+        print(f"  retry {entry['retry']} fixed: {', '.join(entry['fixed']) or 'nothing'}"
+              + (f"; still missing: {', '.join(entry['still_missing'])}" if entry["still_missing"] else ""))
 
     print_usage_report(final_state.get("usage", []), wall_seconds)
 
