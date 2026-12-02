@@ -22,11 +22,3 @@ worker_model = ChatOpenAI(
     reasoning={"effort": "high"},
     max_retries=3,
 )
-
-# merge: turns the workers' categories into the document's sections
-merge_model = ChatOpenAI(
-    model="gpt-6-luna",
-    use_responses_api=True,
-    reasoning={"effort": "medium"},
-    max_retries=3,
-)

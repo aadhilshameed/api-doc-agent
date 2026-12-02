@@ -29,7 +29,6 @@ class DocEntry(BaseModel):
     file: str = Field(description="the path of the file this is defined in, exactly as given")
     name: str = Field(description="the name of the function or class")
     kind: Literal["function", "class"]
-    category: str = Field(description="two or three words naming the area of the code")
     summary: str = Field(description="what it does or is for, in one sentence")
     parameters: list[ParameterDoc] = Field(description="for a function its parameters, for a class its constructor's")
     returns: str = Field(description="what a function returns; empty for a class")
@@ -38,12 +37,3 @@ class DocEntry(BaseModel):
 
 class WorkerOutput(BaseModel):
     documented_items: list[DocEntry]
-
-
-#merge - Luna -> giving a common category name. PROBLEM: (eg: math utils, math operations)
-class CategoryMapping(BaseModel):
-    original: str = Field(description="a category name exactly as given")
-    final: str = Field(description="the name it should appear under in the document")
-
-class MergeOutput(BaseModel):
-    mappings: list[CategoryMapping]

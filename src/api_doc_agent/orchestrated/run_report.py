@@ -19,7 +19,6 @@ def write_run_report(state, wall_seconds):
         "batches": state.get("batches", []),
         "check": state.get("check_report", {}),
         "retries_used": state.get("retries_used", 0),
-        "sections": state.get("sections", {}),
         "usage": [dict(record, cost=round(cost_of(record), 6)) for record in usage],
         "document_path": state.get("document_path"),
     }

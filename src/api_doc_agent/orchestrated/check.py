@@ -36,15 +36,15 @@ def check_node(state: RunState):
     return {"check_report": report, "retries_used": retries_used}
 
 
-def send_missing_back_or_merge(state: RunState):
+def send_missing_back_or_render(state: RunState):
     """Conditional edge after check: send what is missing back to a worker, up to MAX_RETRIES times."""
     missing = state["check_report"]["missing"]
     if not missing:
-        return "merge_node"
+        return "render_node"
     if state["retries_used"] >= MAX_RETRIES:
         still_missing = ", ".join(f"{os.path.basename(path)} {name}" for path, name in missing)
         print(f"Gave up after {MAX_RETRIES} retries. Still missing: {still_missing}")
-        return "merge_node"
+        return "render_node"
 
     # group the missing names by file, then pack those files with the same budget as the first pass
     names_by_file = {}

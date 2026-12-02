@@ -1,5 +1,4 @@
 """render: write the markdown document. Code only, no model."""
-import operator
 import os
 import re
 
@@ -8,8 +7,8 @@ from api_doc_agent.orchestrated.state import RunState
 
 def render_item(item):
     """One function or class as markdown. Not a node, render_node calls it."""
-    module = os.path.splitext(os.path.basename(item.file))[0]
-    lines = [f"### {module}.{item.name} ({item.kind})", "", item.summary, ""]
+    # the section heading already names the module, so the entry heading needs only the name
+    lines = [f"### {item.name} ({item.kind})", "", item.summary, ""]
 
     if item.parameters:
         label = "Constructor parameters" if item.kind == "class" else "Parameters"
@@ -48,11 +47,23 @@ def section_anchor(section):
     return text.replace(" ", "-")
 
 
+def module_name(path, root):
+    """src/click/core.py under the repo root becomes click.core, the name users import it by."""
+    parts = os.path.normpath(os.path.relpath(path, root)).split(os.sep)
+    if parts[0] == "src":                    # src/ is a folder, not part of the import name
+        parts = parts[1:]
+    parts[-1] = os.path.splitext(parts[-1])[0]
+    if parts[-1] == "__init__" and len(parts) > 1:   # a package's __init__.py is the package itself
+        parts = parts[:-1]
+    return ".".join(parts)
+
+
 def render_node(state: RunState):
+    # one section per module, like Sphinx and pdoc
     by_section = {}
     for worker_output in state["results"]:
         for item in worker_output.documented_items:
-            section = state["sections"][item.category]
+            section = module_name(item.file, state["root"])
             by_section.setdefault(section, []).append(item)
 
     parts = ["# API Documentation", ""]
@@ -66,7 +77,7 @@ def render_node(state: RunState):
     for section in sorted(by_section):
         parts += [f"## {section}", ""]
         # sorted, because workers finish in any order
-        for item in sorted(by_section[section], key=operator.attrgetter("file", "name")):
+        for item in sorted(by_section[section], key=lambda item: item.name.lower()):   # A and a sort together
             parts.append(render_item(item))
 
     path = os.path.join(state["root"], "api_documentation.md")

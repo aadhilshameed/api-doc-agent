@@ -43,10 +43,6 @@ For every class, document:
   their code, and the condition that causes each one. Do not list
   exceptions from the functions they call. Leave this empty when there are
   none.
-
-Give every entry a category: two or three words naming the area of the
-code it belongs to, for example File Handling or Math Operations. Use the
-same category for entries in these files that do the same kind of job.
 """
 
 WORKER_PROMPT = """You document the public API of the Python files you are given.
@@ -71,24 +67,3 @@ file, that have no entry yet. Document exactly those names and nothing
 else, even if other names in the files look undocumented.
 
 """ + HOW_TO_DOCUMENT
-
-MERGE_PROMPT = """You decide the sections of an API document.
-
-You are given every category name the documentation writers used. Under
-each one are the items filed in it, with a one-line summary of each.
-Each writer saw only a few files, so their names are often narrow, and
-different writers gave the same kind of thing different names, for
-example "Math Utils" and "Number Helpers".
-
-Map every category to the section a reader would look for it under:
-- Put categories in the same section when their items serve the same
-  part of the project.
-- Give each section a clear name of two or three words.
-- Keep a category on its own when its items do a different kind of job
-  from everything else, even if it holds only one entry.
-- Do not put unrelated items together just to have fewer sections.
-- Put classes that only describe the shape of data, such as schemas and
-  models, together in one section, separate from the code that uses them.
-"""
-
-
