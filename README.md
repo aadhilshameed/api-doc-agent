@@ -67,7 +67,7 @@ api-doc-agent/
 
 ![Version 2.1 pipeline: scan, plan (Terra), batch, one worker per batch (Luna), check with a retry loop, render](docs/images/pipeline.svg)
 
-### What Terra sees and what the workers see
+### Who sees what
 
 The orchestrator sees wide and shallow (every path and every name, but no code). The workers see narrow and deep (the full code, but only their own batch).
 
