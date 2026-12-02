@@ -77,7 +77,7 @@ flowchart LR
     check -->|all documented| render --> E([END])
 ```
 
-### The rule behind the split
+### What Terra sees and what the workers see
 
 The orchestrator sees wide and shallow (every path and every name, but no code). The workers see narrow and deep (the full code, but only their own batch).
 
@@ -123,13 +123,13 @@ Price per million tokens:
 | --- | --- | --- | --- | --- |
 | GPT-6.1 Terra, effort medium | v2.1 plan | $1.00 | $0.05 | $5.00 |
 | GPT-6 Luna, effort high | v2.1 workers and retry | $0.10 | $0.01 | $0.50 |
-| Gemini 3.6 Flash and 3.8 Flash, from 1 January 2027 | v1 | $1.50 | $0.15 | $7.50 |
+| Gemini 3.6 Flash and 3.8 Flash (until 31 December 2026 / from 1 January 2027) | v1 | $0.75 / $1.50 | $0.075 / $0.15 | $3.75 / $7.50 |
 
 The orchestrator (Terra) has one small job. It looks at the list of file paths and the public function and class names in each file, and then decides which files to drop. So its input is short, and the plan call costs very little even with the stronger model.
 
 However, this small job carries a big responsibility. Every file it keeps goes to a worker, and every file it drops is never documented. Moreover, the check node cannot catch a file that was dropped by mistake, because it only checks the files that were kept. Hence, this is the one step where saving money on the model is not worth the risk.
 
-The workers are the opposite. They read the full code of every kept file, so they carry almost all the tokens of a run. On the other hand, their job is narrower: document what is in front of them, in the shape the schema sets. So they get the cheapest model (Luna), and so does the retry step.
+The workers are the opposite. Each one reads the full code of every file in the batch it is given, so together they carry almost all the tokens of a run. On the other hand, their job is narrower: document what is in front of them, in the shape the schema sets. So they get the cheapest model (Luna), and so does the retry step.
 
 I moved off Gemini for four reasons:
 
@@ -159,14 +159,12 @@ Target: `pallets/click`. Scan kept 10 files (372,226 characters). The rest were 
 
 | | v1 | v2.1 | Change |
 | --- | --- | --- | --- |
-| Input tokens | 1.18M to 1.61M | 85,584 to 100,262 | 12 to 19 times fewer |
+| Input tokens | 1.18M to 1.61M | 85,584 to 100,262 | **12 to 19 times fewer** |
 | Output tokens | 28,561 to 41,278 | 33,670 to 35,096 | about the same |
 | Entries left out (out of 107) | 0 to 9, without any sign | 0 in all 3 runs | missing names are caught and retried |
 | Sections | 10 to 13, by what the items have in common | 10, one per module | the same every run |
-| Wall time | 153 s | 82 to 85 s | about 1.8 times faster |
-| Cost per run | $0.38 | $0.020 to $0.027 | 14 to 19 times cheaper: Terra only plans (one small call), and the much cheaper Luna does the subtasks, which carry almost all the tokens |
-
-v1's time and cost come from run 4, since they were not recorded in September.
+| Wall time | 153 s | 82 to 85 s | **about 1.8 times faster** |
+| Cost per run | $0.38 | $0.020 to $0.027 | **14 to 19 times cheaper**: Terra only plans (one small call), and the much cheaper Luna does the subtasks, which carry almost all the tokens |
 
 ### Why the merge node was retired
 
@@ -213,6 +211,7 @@ The reason being, it was hard to tell the model exactly how broad a section shou
 | --- | --- |
 | Terra sees the file paths and their public function and class names, but not the code | A copied file with renamed functions would not be recognised as a copy |
 | A name counts as public when it has no leading underscore. The package's `__init__.py` is not read, so neither its `__all__` list nor the names it imports decide what is public | Small internal helpers that a library does not export (for example `hidden_prompt_func` in click) are still documented |
+| The quality of the document has not been checked | The check node only confirms that every public name has an entry, not that each description is correct |
 
 ---
 
