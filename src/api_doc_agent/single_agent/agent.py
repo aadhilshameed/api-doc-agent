@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from langchain_openai import ChatOpenAI
+from langfuse.langchain import CallbackHandler
 
 #initialise the model
 model = ChatOpenAI(
@@ -276,12 +277,13 @@ from langchain_core.messages import HumanMessage
 DEFAULT_ROOT = r"C:\Users\shadh\Desktop\test-repos\click"
 
 
-def write_run_report(state, root, wall_seconds):
+def write_run_report(state, root, wall_seconds, completed):
     """Save tokens, time and cost to run_report.json next to the document, like v2.1 does."""
     usage = state.get("usage", [])
     document_path = os.path.join(root, "api_documentation.md")
     report = {
         "finished_at": datetime.now().isoformat(timespec="seconds"),
+        "completed": completed,
         "root": root,
         "model": model.model_name,
         "wall_seconds": round(wall_seconds, 1),
@@ -300,41 +302,88 @@ def write_run_report(state, root, wall_seconds):
     return path, report
 
 
-def print_usage_report(usage):
+def print_usage_report(usage, log_file):
     """One line per model call. The input column grows with every call, because the whole history is sent again."""
-    print(f"\n{'call':>4} {'input':>9} {'cached':>9} {'output':>7} {'seconds':>8} {'cost':>9}")
+    print(f"\n{'call':>4} {'input':>9} {'cached':>9} {'output':>7} {'seconds':>8} {'cost':>9}", file=log_file)
     for number, record in enumerate(usage, start=1):
         print(f"{number:>4} {record['input_tokens']:>9} {record['cached_tokens']:>9} "
-              f"{record['output_tokens']:>7} {record['seconds']:>8} ${cost_of(record):>8.4f}")
+              f"{record['output_tokens']:>7} {record['seconds']:>8} ${cost_of(record):>8.4f}", file=log_file)
+
+
+def print_step(node_name, node_output, log_file):
+    """One short line per model call, tool call and tool result, written to the run log instead of whole files."""
+    if node_name == "model_node":
+        record = node_output["usage"][0]
+        print(f"\ncall {node_output['llm_calls']}: input {record['input_tokens']}, cached {record['cached_tokens']}, "
+              f"output {record['output_tokens']}, {record['seconds']}s", file=log_file)
+        reply = node_output["messages"][0]
+        for tool_call in reply.tool_calls:
+            print(f"  asks for {tool_call['name']} {tool_call['args'].get('path', '')}", file=log_file)
+        if not reply.tool_calls:
+            text = reply.text if isinstance(reply.text, str) else reply.text()
+            print("  final answer:", text, file=log_file)
+    else:
+        for m in node_output.get("messages", []):
+            text = str(m.content)
+            # short results (written, errors, the batch list) in full; file contents only as a length
+            print(f"  {text}" if len(text) <= 300 else f"  got {len(text):,} characters", file=log_file)
 
 
 def run(root):
     written_this_run.clear()   # start a fresh document rather than appending to the last run
     messages = [HumanMessage(content=f"Create API documentation for the python files at the location: {root}")]
 
+    # Langfuse records every model and tool call of this run; it reads its keys from .env
+    langfuse_handler = CallbackHandler()
+    trace_name = "v1 " + os.path.basename(os.path.normpath(root))
+
+    # the step by step details go to run_log.txt next to the document; the terminal only shows progress
+    log_path = os.path.join(root, "run_log.txt")
+    log_file = open(log_path, "w", encoding="utf-8")
+    print("Running. Step by step details:", log_path)
+
     start = time.perf_counter()
     final_state = None
-    for mode, chunk in agent.stream({"messages": messages}, stream_mode=["updates", "values"]):
-        if mode == "updates":
-            for node_name, node_output in chunk.items():
-                print(f"\n===== {node_name} =====")
-                for m in node_output.get("messages", []):
-                    m.pretty_print()
-        else:
-            final_state = chunk    # the full state after each step; the last one is the final state
-    wall_seconds = time.perf_counter() - start
+    completed = False
+    try:
+        for mode, chunk in agent.stream(
+            {"messages": messages},
+            stream_mode=["updates", "values"],
+            config={"callbacks": [langfuse_handler], "run_name": trace_name},
+        ):
+            if mode == "updates":
+                for node_name, node_output in chunk.items():
+                    print_step(node_name, node_output, log_file)
+                    if node_name == "model_node":
+                        print(f"  model call {node_output['llm_calls']} done")
+            else:
+                final_state = chunk    # the full state after each step; the last one is the final state
+        completed = True
+    finally:
+        # runs even when the loop crashes, so the tokens already paid for are never lost
+        wall_seconds = time.perf_counter() - start
+        if final_state is not None:
+            report_path, report = write_run_report(final_state, root, wall_seconds, completed)
+            print_usage_report(final_state.get("usage", []), log_file)
+            if not completed:
+                print("\nThe run crashed. The tokens used so far are in", report_path)
+        log_file.close()
 
-    report_path, report = write_run_report(final_state, root, wall_seconds)
-    print_usage_report(final_state.get("usage", []))
-    print(f"\n{report['llm_calls']} model calls, input {report['input_tokens']} "
-          f"(cached {report['cached_tokens']}), output {report['output_tokens']}")
-    print(f"Total cost ${report['total_cost']:.4f}, wall time {report['wall_seconds']}s")
-    print("Written to", report["document_path"])
-    print("Run report:", report_path)
+    # the short summary, in the terminal and at the end of the log
+    summary = (f"\n{report['llm_calls']} model calls, input {report['input_tokens']} "
+               f"(cached {report['cached_tokens']}), output {report['output_tokens']}\n"
+               f"Total cost ${report['total_cost']:.4f}, wall time {report['wall_seconds']}s\n"
+               f"Document: {report['document_path']}\nRun report: {report_path}\nRun log: {log_path}")
+    print(summary)
+    with open(log_path, "a", encoding="utf-8") as f:
+        print(summary, file=f)
     return final_state
 
 
 def main():
+    # if the output is ever piped (| Tee-Object), Windows makes Python use cp1252, which
+    # crashes on characters it does not have; utf-8 can write any character
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     root = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_ROOT
     run(root)
 
