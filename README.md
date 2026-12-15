@@ -103,7 +103,7 @@ The output of each model is checked by code before it is used:
 
 - **Plan:** if the orchestrator (Terra) returns a path to drop that it was never given, a message is printed and the drop is ignored.
 - **Workers:** if a worker returns an entry whose file is not in the batch it was given, a message is printed and the entry is dropped.
-- **Check:** if a public name has no entry, a retry worker gets just that name and its file, at most 2 times. The log and `run_report.json` name every missing entry, what each retry fixed, and anything still missing.
+- **Check:** if a public name has no entry, a retry worker (the reworker) gets just that name and its file, at most 2 times. The log and `run_report.json` name every missing entry, what each retry fixed, and anything still missing.
 
 ### Why switch models
 
@@ -134,14 +134,14 @@ I moved off Gemini for four reasons:
 
 Target: `pallets/click`. Scan kept 10 files (372,226 characters). The rest were tests, docs, examples or files with no public names.
 
-| | v1: 4 runs (3 in September, 1 on 2 December) | v2: 3 runs (30 November and 2 December) | v2.1: 3 runs (2 December) |
+| | v1: 4 runs (3 in September, 1 on 2 December) | v2: 4 runs (30 November and 2 December) | v2.1: 3 runs (2 December) |
 | --- | --- | --- | --- |
 | Models | Gemini 3.6 Flash | Terra and Luna | Terra and Luna |
 | Model calls | 16 to 20 | 5 (1 plan, 3 workers, 1 to choose sections) | 4 to 5 (1 plan, 3 workers, 1 retry when needed) |
-| Input tokens | 1,176,730 to 1,609,436 | 88,165 to 88,211 | 85,584 to 100,262 |
+| Input tokens | 1,176,730 to 1,609,436 | 88,165 to 88,255 | 85,584 to 100,262 |
 | Output tokens | 28,561 to 41,278 | 34,800 to 42,586 | 33,670 to 35,096 |
 | **Entries (out of 107)** | **98 to 107: one run left out 9, and another left out 1, without any sign** | **105 to 107: every missing entry is printed by name** | **107 in all 3 runs: one run missed 2, and the retry added them** |
-| **Sections** | **10 to 13, grouped by what the functions and classes have in common** | **13 to 14, grouped by what the functions and classes have in common** | **10, one per module (file), the same every run** |
+| **Sections** | **10 to 13, grouped by what the functions and classes have in common** | **13 to 21, grouped by what the functions and classes have in common** | **10, one per module (file), the same every run** |
 | Wall time | 153 s | 87 to 122 s | 82 to 85 s |
 | Cost | $0.38 | $0.021 to $0.030 | $0.020 to $0.027 |
 
@@ -162,7 +162,7 @@ In v2, every worker gave each function or class a category (two or three words n
 
 ![The merge node grouped worker categories into sections](docs/images/merge_what.svg)
 
-On the left are the workers' category names, and on the right are the sections the merge node chose. The idea was sound: each worker saw only its own files, so a step with the view of the whole project could pull their names together. However, the sections were not the same across runs: the three v2 runs gave 13 and 14 sections, with different names each time. For example, the same worker category ended up in a different section from one run to the next:
+On the left are the workers' category names, and on the right are the sections the merge node chose. The idea was sound: each worker saw only its own files, so a step with the view of the whole project could pull their names together. However, the sections were not the same across runs: the four v2 runs gave 13, 14, 14 and 21 sections, with different names each time. In the last one, 7 of the 21 sections had only one entry. (That run already had the retry step, but nothing was missing, so it was not used.) For example, the same worker category ended up in a different section from one run to the next:
 
 ![The same worker category went to a different section in run 2 and run 3](docs/images/merge_why.svg)
 
@@ -188,7 +188,7 @@ The reason being, it was hard to tell the model exactly how broad a section shou
 | Limitation | Effect |
 | --- | --- |
 | Terra sees the file paths and their public function and class names, but not the code | A copied file with renamed functions would not be recognised as a copy |
-| A name counts as public when it has no leading underscore. The package's `__init__.py` is not read, so neither its `__all__` list nor the names it imports decide what is public | Small internal helpers that a library does not export (for example `hidden_prompt_func` in click) are still documented |
+| A name counts as public when it has no leading underscore. The package's `__init__.py` is not read, so neither its `__all__` list nor the names it imports decide what is public | Small internal helpers that a library does not export (for example `hidden_prompt_func` in click) are still documented. In click, `__init__.py` exports only 59 of the 107 names |
 | The quality of the document has not been checked | The check node only confirms that every public name has an entry, not that each description is correct |
 
 ---
