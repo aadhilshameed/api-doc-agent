@@ -19,18 +19,32 @@ def read_files(paths):
     return "\n\n".join(parts)
 
 
+def what_to_document(file):
+    """{name: the methods to document}, from scan's code facts. A function or variable has no methods."""
+    return {name: [m.name for m in file["facts"][name].methods] if name in file["facts"] else []
+            for name in file["public_names"]}
+
+
 def names_to_document(names_by_file):
-    """The list at the end of a worker's message: one line per file with its names."""
-    lines = "\n".join(f"- {path}: {', '.join(names)}" for path, names in names_by_file.items())
-    return "\n\nNames to document:\n" + lines
+    """The list at the end of a worker's message: each file, then one line per name, with a class's methods."""
+    lines = []
+    for path, names in names_by_file.items():
+        lines.append(f"- {path}")
+        for name, methods in names.items():
+            lines.append(f"  - {name}" + (f", methods: {', '.join(methods)}" if methods else ""))
+    return "\n\nNames to document:\n" + "\n".join(lines)
 
 
 def keep_only_asked_for(worker_output, names_by_file):
-    """Drop any entry that was not on the list, matched by file and name, so nothing extra or doubled gets in."""
-    worker_output.documented_items = [
-        item for item in worker_output.documented_items
-        if item.name in names_by_file.get(item.file, [])
-    ]
+    """Drop any entry or method that was not on the list, matched by file and name, so nothing extra gets in."""
+    kept = []
+    for item in worker_output.documented_items:
+        asked = names_by_file.get(item.file, {})
+        if item.name not in asked:
+            continue
+        item.methods = [m for m in item.methods if m.name in asked[item.name]]
+        kept.append(item)
+    worker_output.documented_items = kept
 
 
 def warn_outside_batch(worker_output, paths):
@@ -70,6 +84,6 @@ def retry_worker_node(retry_input: RetryInput):
 
 def send_batches_to_workers(state: RunState):
     """Conditional edge: one Send per batch, so one worker per batch, with the names to document in each file."""
-    names_by_path = {file["path"]: file["public_names"] for file in state["kept_files"]}
+    names_by_path = {file["path"]: what_to_document(file) for file in state["kept_files"]}
     return [Send("worker_node", {"files": batch, "names_by_file": {path: names_by_path[path] for path in batch}})
             for batch in state["batches"]]

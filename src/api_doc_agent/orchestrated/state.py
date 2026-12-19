@@ -9,7 +9,7 @@ from api_doc_agent.orchestrated.schema import WorkerOutput
 
 class RunState(TypedDict):
     root: str                     # the folder being documented
-    files: list[dict]             # what scan found: path and public names
+    files: list[dict]             # what scan found: path, public names, and code facts (signatures, methods)
     kept_files: list[dict]        # what survives Terra's decision
     dropped: list                 # what Terra dropped, with reasons
     batches: list[list[str]]      # the kept paths, grouped into batches
@@ -23,9 +23,9 @@ class RunState(TypedDict):
 
 class WorkerInput(TypedDict):
     files: list[str]                              # the paths in this one batch
-    names_by_file: dict[str, list[str]]           # file path -> the public names to document in it
+    names_by_file: dict[str, dict[str, list[str]]]   # file path -> {public name: the methods to document (empty if not a class)}
 
 
 class RetryInput(TypedDict):
     files: list[str]                              # the files in this one retry batch
-    missing_names_by_file: dict[str, list[str]]   # file path -> the names no worker documented in it
+    missing_names_by_file: dict[str, dict[str, list[str]]]   # file path -> {name: its missing methods}, for what no worker documented

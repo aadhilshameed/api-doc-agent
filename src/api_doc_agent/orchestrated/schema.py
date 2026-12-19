@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
-from typing import Literal
+
+from api_doc_agent.doc_entry import DocEntry   # shared with the single agent
 
 
 #Plan - terra model response
@@ -12,28 +13,5 @@ class PlanOutput(BaseModel):
 
 
 #worker - Luna, one call per batch
-class ParameterDoc(BaseModel):
-    name: str = Field(description="the parameter's name as written in the code")
-    type: str = Field(description="the kind of value this parameter takes, exactly as written in the code; empty if the code does not write it")
-    description: str = Field(description="what the parameter is for")
-
-class MethodDoc(BaseModel):
-    name: str = Field(description="the method's name")
-    summary: str = Field(description="what it does, in one sentence")
-    parameters: list[ParameterDoc]
-    returns: str = Field(description="what it returns")
-    raises: list[str] = Field(description="each exception it raises itself with a raise statement, and the condition that causes it")
-
-
-class DocEntry(BaseModel):
-    file: str = Field(description="the path of the file this is defined in, exactly as given")
-    name: str = Field(description="the name of the function, class or variable, exactly as listed")
-    kind: Literal["function", "class", "variable"]
-    summary: str = Field(description="what it does or is for, in one sentence")
-    parameters: list[ParameterDoc] = Field(description="for a function its parameters, for a class its constructor's; empty for a variable")
-    returns: str = Field(description="what a function returns; empty for a class or a variable")
-    raises: list[str] = Field(description="each exception it raises itself with a raise statement, and the condition that causes it")
-    methods: list[MethodDoc] = Field(description="public methods of a class; empty for a function or a variable")
-
 class WorkerOutput(BaseModel):
     documented_items: list[DocEntry]

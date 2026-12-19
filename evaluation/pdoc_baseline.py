@@ -51,18 +51,22 @@ def pdoc_is_public(all_modules):
     return lambda item: bool(context["is_public"](item).strip())
 
 
-def signature_text(function):
+def signature_text(function, in_class=False):
+    """pdoc shows self (or cls) in a method's signature; it is left out here, as the agents leave it out.
+    A plain function or a static method keeps its first parameter."""
     try:
-        return f"{function.name}{function.signature_without_self}"
+        drop_self = in_class and not function.is_staticmethod
+        signature = function.signature_without_self if drop_self else function.signature
+        return f"{function.name}{signature}"
     except Exception:
         return function.name
 
 
-def describe_function(function, is_public):
+def describe_function(function, is_public, in_class=False):
     return {
         "name": function.name,
         "kind": "function",
-        "signature": signature_text(function),
+        "signature": signature_text(function, in_class),
         "docstring": function.docstring.strip(),
         "has_docstring": bool(function.docstring.strip()),
     }
@@ -70,7 +74,7 @@ def describe_function(function, is_public):
 
 def describe_class(cls, is_public):
     constructor = cls.members.get("__init__")
-    methods = [describe_function(m, is_public) for m in cls.own_members
+    methods = [describe_function(m, is_public, in_class=True) for m in cls.own_members
                if isinstance(m, doc.Function) and m.name != "__init__" and is_public(m)]
     inherited = sorted({f"{m.name} (from {defined_in[1]})"
                         for defined_in, members in cls.inherited_members.items()
