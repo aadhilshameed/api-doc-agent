@@ -4,8 +4,8 @@ its public API.
 Obvious non-API files are already removed: tests, examples, docs,
 packaging files, private files starting with an underscore, and files
 that define no public names. You are given every file that is left. For
-each one you see its path and the names of the public functions and
-classes it defines. You do not see the code.
+each one you see its path and the names of the public functions, classes
+and variables it defines. You do not see the code.
 
 Pick out the files that are not part of what a user of this project
 would call or import. For example:
@@ -43,27 +43,27 @@ For every class, document:
   their code, and the condition that causes each one. Do not list
   exceptions from the functions they call. Leave this empty when there are
   none.
+
+For every variable, document:
+- the variable name.
+- what it holds or is for, in one clear sentence.
+- leave parameters, returns, raises and methods empty.
 """
 
 WORKER_PROMPT = """You document the public API of the Python files you are given.
 
-You are given the full text of a few files from one project. Document
-only what is defined in these files, not names they import.
-
-What to document:
-- Every public function and every public class.
-- Skip anything whose name starts with an underscore. Those are internal
-  and are not part of the API.
-- Skip entry-point functions called main. Nobody imports them, so they
-  are not part of the API.
+You are given the full text of a few files from one project. At the end
+of the message is the list of public functions, classes and variables to
+document, grouped by file. Document exactly those names, each once, under
+the file it is listed for, and nothing else.
 
 """ + HOW_TO_DOCUMENT
 
 RETRY_PROMPT = """You fill in entries that an earlier pass left out.
 
 You are given the full text of a few files from one project. At the end
-of the message is a list of public functions and classes, grouped by
-file, that have no entry yet. Document exactly those names and nothing
+of the message is a list of public functions, classes and variables,
+grouped by file, that have no entry yet. Document exactly those names and nothing
 else, even if other names in the files look undocumented.
 
 """ + HOW_TO_DOCUMENT

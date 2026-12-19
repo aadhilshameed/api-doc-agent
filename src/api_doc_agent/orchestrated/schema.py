@@ -27,13 +27,13 @@ class MethodDoc(BaseModel):
 
 class DocEntry(BaseModel):
     file: str = Field(description="the path of the file this is defined in, exactly as given")
-    name: str = Field(description="the name of the function or class")
-    kind: Literal["function", "class"]
+    name: str = Field(description="the name of the function, class or variable, exactly as listed")
+    kind: Literal["function", "class", "variable"]
     summary: str = Field(description="what it does or is for, in one sentence")
-    parameters: list[ParameterDoc] = Field(description="for a function its parameters, for a class its constructor's")
-    returns: str = Field(description="what a function returns; empty for a class")
+    parameters: list[ParameterDoc] = Field(description="for a function its parameters, for a class its constructor's; empty for a variable")
+    returns: str = Field(description="what a function returns; empty for a class or a variable")
     raises: list[str] = Field(description="each exception it raises itself with a raise statement, and the condition that causes it")
-    methods: list[MethodDoc] = Field(description="public methods of a class; empty for a function")
+    methods: list[MethodDoc] = Field(description="public methods of a class; empty for a function or a variable")
 
 class WorkerOutput(BaseModel):
     documented_items: list[DocEntry]

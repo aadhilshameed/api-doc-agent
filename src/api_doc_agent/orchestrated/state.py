@@ -22,7 +22,8 @@ class RunState(TypedDict):
 
 
 class WorkerInput(TypedDict):
-    files: list[str]              # the paths in this one batch
+    files: list[str]                              # the paths in this one batch
+    names_by_file: dict[str, list[str]]           # file path -> the public names to document in it
 
 
 class RetryInput(TypedDict):

@@ -6,7 +6,7 @@ from api_doc_agent.orchestrated.state import RunState
 
 
 def render_item(item):
-    """One function or class as markdown. Not a node, render_node calls it."""
+    """One function, class or variable as markdown. Not a node, render_node calls it."""
     # the section heading already names the module, so the entry heading needs only the name
     lines = [f"### {item.name} ({item.kind})", "", item.summary, ""]
 
@@ -58,6 +58,18 @@ def module_name(path, root):
     return ".".join(parts)
 
 
+def left_out_section(state):
+    """The files the plan dropped, with Terra's reason for each, so a reader knows what is missing and why."""
+    lines = ["## Left out", ""]
+    dropped = state.get("dropped", [])
+    if not dropped:
+        return lines + ["No files were left out.", ""]
+    lines += ["These files were not documented:", ""]
+    for d in sorted(dropped, key=lambda d: d.path):
+        lines.append(f"- `{os.path.relpath(d.path, state['root'])}`: {d.reason}")
+    return lines + [""]
+
+
 def render_node(state: RunState):
     # one section per module, like Sphinx and pdoc
     by_section = {}
@@ -72,6 +84,7 @@ def render_node(state: RunState):
     parts += ["## Contents", ""]
     for section in sorted(by_section):
         parts.append(f"- [{section}](#{section_anchor(section)}) ({len(by_section[section])})")
+    parts.append("- [Left out](#left-out)")
     parts.append("")
 
     for section in sorted(by_section):
@@ -79,6 +92,8 @@ def render_node(state: RunState):
         # sorted, because workers finish in any order
         for item in sorted(by_section[section], key=lambda item: item.name.lower()):   # A and a sort together
             parts.append(render_item(item))
+
+    parts += left_out_section(state)
 
     path = os.path.join(state["root"], "api_documentation.md")
     with open(path, "w", encoding="utf-8") as f:
