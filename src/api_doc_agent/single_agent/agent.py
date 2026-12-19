@@ -340,6 +340,9 @@ def run(root):
     # the step by step details go to run_log.txt next to the document; the terminal only shows progress
     log_path = os.path.join(root, "run_log.txt")
     log_file = open(log_path, "w", encoding="utf-8")
+    # the full stream: every message in full, including the file contents the agent read
+    full_log_path = os.path.join(root, "full_log.txt")
+    full_log_file = open(full_log_path, "w", encoding="utf-8")
     print("Running. Step by step details:", log_path)
 
     start = time.perf_counter()
@@ -354,6 +357,9 @@ def run(root):
             if mode == "updates":
                 for node_name, node_output in chunk.items():
                     print_step(node_name, node_output, log_file)
+                    print(f"\n===== {node_name} =====", file=full_log_file)
+                    for m in node_output.get("messages", []):
+                        print(m.pretty_repr(), file=full_log_file)
                     if node_name == "model_node":
                         print(f"  model call {node_output['llm_calls']} done")
             else:
@@ -368,12 +374,13 @@ def run(root):
             if not completed:
                 print("\nThe run crashed. The tokens used so far are in", report_path)
         log_file.close()
+        full_log_file.close()
 
     # the short summary, in the terminal and at the end of the log
     summary = (f"\n{report['llm_calls']} model calls, input {report['input_tokens']} "
                f"(cached {report['cached_tokens']}), output {report['output_tokens']}\n"
                f"Total cost ${report['total_cost']:.4f}, wall time {report['wall_seconds']}s\n"
-               f"Document: {report['document_path']}\nRun report: {report_path}\nRun log: {log_path}")
+               f"Document: {report['document_path']}\nRun report: {report_path}\nRun log: {log_path}\nFull log: {full_log_path}")
     print(summary)
     with open(log_path, "a", encoding="utf-8") as f:
         print(summary, file=f)
