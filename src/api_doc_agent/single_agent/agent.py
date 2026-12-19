@@ -361,7 +361,10 @@ def run(root):
                     for m in node_output.get("messages", []):
                         print(m.pretty_repr(), file=full_log_file)
                     if node_name == "model_node":
-                        print(f"  model call {node_output['llm_calls']} done")
+                        # one short line per model call, so the terminal shows it is still running and what it is doing
+                        asked_for = [f"{c['name']} {os.path.basename(c['args'].get('path', ''))}".strip()
+                                     for c in node_output["messages"][0].tool_calls]
+                        print(f"  call {node_output['llm_calls']}: {', '.join(asked_for) or 'finished'}")
             else:
                 final_state = chunk    # the full state after each step; the last one is the final state
         completed = True
